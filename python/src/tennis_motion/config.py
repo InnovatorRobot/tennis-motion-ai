@@ -1,0 +1,108 @@
+"""Experiment configuration: one YAML file describes one complete, repeatable run."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+from .registry import ComponentSpec
+
+
+class Strict(BaseModel):
+    """A typo in a config must be an error, not a silently ignored setting."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PreprocessConfig(Strict):
+    fps: float = 30.0
+    min_confidence: float = 0.3
+    min_visible: float = 0.6
+    smooth_window: int = 7
+    smooth_order: int = 2
+
+
+class EvaluationConfig(Strict):
+    folds: int = Field(5, ge=2)
+    repeats: int = Field(5, ge=1)  # different player splits, because one split can be lucky
+    bootstrap: int = Field(2000, ge=0)
+    seed: int = 0
+
+
+class FeedbackConfig(Strict):
+    """A metric is used for tips only if it repeats within a player AND separates skill levels."""
+
+    min_repeatability: float = 0.5
+    min_separation: float = 0.12
+
+
+class ExperimentConfig(Strict):
+    name: str
+    description: str = ""
+    plugins: list[str] = Field(default_factory=list)
+    dataset: ComponentSpec
+    pose: ComponentSpec
+    tracker: ComponentSpec
+    preprocess: PreprocessConfig = Field(default_factory=PreprocessConfig)
+    segmenter: ComponentSpec
+    classifier: ComponentSpec
+    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
+    feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
+
+    @property
+    def pose_key(self) -> str:
+        """Cache folder for extracted poses. Changes only when the poses themselves would."""
+        spec = {"pose": self.pose.model_dump(), "tracker": self.tracker.model_dump()}
+        digest = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:8]
+        return f"{self.pose.name}-{self.tracker.name}-{digest}"
+
+
+def find_root() -> Path:
+    """Repository root: $TMOTION_HOME, or the nearest parent that has configs/baseline.yaml."""
+    if home := os.environ.get("TMOTION_HOME"):
+        return Path(home).resolve()
+    for start in (Path.cwd(), Path(__file__).resolve()):
+        for p in (start, *start.parents):
+            if (p / "configs" / "baseline.yaml").exists():
+                return p
+    raise FileNotFoundError("Run this inside the repository, or set TMOTION_HOME to its folder.")
+
+
+def merge(base: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """Deep merge. Choosing another component drops the old one's params, which wouldn't fit it."""
+    if "name" in new and "name" in base and "params" in base and new["name"] != base["name"]:
+        base = {k: v for k, v in base.items() if k != "params"}
+    out = dict(base)
+    for k, v in new.items():
+        both = isinstance(v, dict) and isinstance(out.get(k), dict)
+        out[k] = merge(out[k], v) if both else v
+    return out
+
+
+def _read(path: Path, seen: tuple[Path, ...] = ()) -> dict[str, Any]:
+    path = path.resolve()
+    if path in seen:
+        raise ValueError(f"Configs extend each other in a loop: {path}")
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    parent = data.pop("extends", None)
+    return merge(_read(path.parent / parent, (*seen, path)), data) if parent else data
+
+
+def load_config(path: Path, overrides: list[str] | None = None) -> ExperimentConfig:
+    """Read YAML, follow `extends`, then apply `a.b.c=value` overrides from the command line."""
+    data = _read(path)
+    for item in overrides or []:
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ValueError(f"Override '{item}' must look like classifier.params.C=1")
+        patch: Any = yaml.safe_load(value)
+        for part in reversed(key.split(".")):
+            patch = {part: patch}
+        data = merge(data, patch)
+    return ExperimentConfig.model_validate(data)

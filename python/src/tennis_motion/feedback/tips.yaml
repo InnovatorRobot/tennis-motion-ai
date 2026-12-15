@@ -1,0 +1,58 @@
+# What the app says when a metric is below ("low") or above ("high") the expert range.
+# These are drafts that no coach has checked yet. Edit them freely; no code change is needed.
+
+peak_speed:
+  low: "Your hand moves slower than in the expert swings. Try a looser arm that speeds up through contact."
+  high: "Your hand moves faster than in most expert swings. Check that you stay in control."
+
+back_time:
+  low: "Your backswing is short. Start turning earlier."
+  high: "Your backswing is long. Prepare earlier, then make it more compact."
+
+fwd_time:
+  low: "You go from backswing to peak speed very quickly. Let the racket drop before you accelerate."
+  high: "Your forward swing is slow to build. Make it one continuous movement."
+
+follow_time:
+  low: "Your follow-through stops early. Keep swinging across the body."
+  high: "Your follow-through is long. Get back to the ready position sooner."
+
+shoulder_turn:
+  low: "Your shoulders turn less than the experts'. Turn until your chest faces the side fence."
+  high: "Your shoulders turn more than the experts'. Make sure you can still get back in time."
+
+hip_turn:
+  low: "Your hips turn less than the experts'. Load the back leg and turn the hips with the shoulders."
+  high: "Your hips turn more than the experts'. Keep some separation between hips and shoulders."
+
+elbow_peak:
+  low: "Your arm is more bent at peak speed than the experts'. Make more room between body and ball."
+  high: "Your arm is straighter at peak speed than the experts'. Check that it isn't locked."
+
+back_reach:
+  low: "Your hand stays close to the body in the backswing. Give the swing more room."
+  high: "Your hand goes far out in the backswing. A more compact one is easier to time."
+
+low_to_high:
+  low: "Your swing is flat. Start lower and finish higher for more topspin."
+  high: "Your swing is very steep. Drive more through the ball."
+
+finish_height:
+  low: "You finish low. Let the hand come up towards the opposite shoulder."
+  high: "You finish very high. Check that you also swing forward through the ball."
+
+stance:
+  low: "Your stance is narrow at peak speed. A wider base is more stable."
+  high: "Your stance is wide at peak speed. Check that you can recover quickly."
+
+knee_bend:
+  low: "You bend your knees more than the experts."
+  high: "Your legs stay straight. Bend your knees before you swing."
+
+trunk_lean:
+  low: "You stay more upright than most of the experts."
+  high: "You lean sideways at peak speed. Keep your chest over your hips."
+
+head_move:
+  low: "Your head stays very still, which is good."
+  high: "Your head moves a lot in the forward swing. Keep it still until after contact."

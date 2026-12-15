@@ -1,0 +1,4 @@
+extends: ../baseline.yaml
+name: logistic_regression
+description: Is a linear model enough?
+classifier: {name: logistic_regression}

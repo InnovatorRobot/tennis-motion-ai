@@ -1,0 +1,27 @@
+# Data, weights and results stay local: THETIS states no licence, and they are large.
+/data/
+/artifacts/
+/runs/
+*.onnx
+*.npz
+*.joblib
+*.avi
+*.mp4
+*.mov
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# C++
+/cpp/build/
+
+# Editors and secrets
+.idea/
+.vscode/
+.DS_Store
+.env

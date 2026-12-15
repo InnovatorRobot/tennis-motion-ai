@@ -1,0 +1,4 @@
+extends: ../baseline.yaml
+name: no_smoothing
+description: How much does smoothing matter? (A window of 3 with order 2 leaves the data as it is.)
+preprocess: {smooth_window: 3}

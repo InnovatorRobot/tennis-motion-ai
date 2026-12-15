@@ -1,0 +1,33 @@
+# The reference setup. Every other config extends this one and changes as little as possible.
+name: baseline
+description: YOLO11n pose, SVM on joint positions around peak hand speed.
+
+dataset:
+  name: thetis
+
+pose:
+  name: yolo_onnx
+  params: {weights: yolo11n-pose, confidence: 0.3, iou: 0.6}
+
+tracker:
+  name: largest_iou
+  params: {min_iou: 0.2}
+
+preprocess:
+  fps: 30
+  min_confidence: 0.3
+  smooth_window: 7
+
+segmenter:
+  name: sweep
+
+classifier:
+  name: svm
+  params:
+    C: 5
+    features: {name: joint_window, params: {steps: 24, before: 0.9, after: 0.6}}
+
+evaluation:
+  folds: 5
+  repeats: 5
+  bootstrap: 2000

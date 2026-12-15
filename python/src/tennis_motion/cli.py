@@ -1,0 +1,146 @@
+"""Command line: tmotion --help"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from . import experiment as ex
+from .config import ExperimentConfig, find_root, load_config
+
+app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
+
+Config = Annotated[
+    Path | None, typer.Option("--config", "-c", help="Default: configs/baseline.yaml")
+]
+Set = Annotated[list[str] | None, typer.Option("--set", "-s", help="e.g. classifier.params.C=1")]
+
+
+class Arm(StrEnum):
+    right = "right"
+    left = "left"
+
+
+def _config(path: Path | None, overrides: list[str] | None) -> ExperimentConfig:
+    return load_config(path or find_root() / "configs" / "baseline.yaml", overrides)
+
+
+@app.command()
+def download(config: Config = None) -> None:
+    """Download the dataset's videos."""
+    from .datasets import DATASETS
+
+    DATASETS.build(_config(config, None).dataset).download()
+
+
+@app.command()
+def extract(config: Config = None, set_: Set = None, limit: int | None = None) -> None:
+    """Run the pose model over the dataset and cache the skeletons."""
+    ex.extract(_config(config, set_), limit)
+
+
+@app.command()
+def run(config: Config = None, set_: Set = None, name: str | None = None) -> None:
+    """Train and evaluate one config. Results go to runs/."""
+    cfg = _config(config, set_)
+    if name:
+        cfg = cfg.model_copy(update={"name": name})
+    folder = ex.run(cfg)
+    s = ex.read_run(folder)[0]["scores"]
+    low, high = s["accuracy_ci95"]
+    print(f"{folder.name}: accuracy {s['accuracy']:.1%} (95% interval {low:.1%} to {high:.1%})")
+
+
+@app.command()
+def compare(baseline: str = "baseline") -> None:
+    """List all runs, with each one's difference from the baseline."""
+    runs = ex.list_runs()
+    if not runs:
+        raise SystemExit("No runs yet. Start with: tmotion run")
+    try:
+        base = ex.find_run(baseline)
+    except FileNotFoundError:
+        base = runs[0]
+    base_rows = ex.read_run(base)[1]
+    width = max(len(r.name) for r in runs)
+    print(f"{'run':{width}}  accuracy  guessed hand  change vs {base.name}")
+    for r in runs:
+        res, rows = ex.read_run(r)
+        s = res["scores"]
+        line = f"{r.name:{width}}  {s['accuracy']:8.1%}  {s['accuracy_guessed_hand']:12.1%}  "
+        if r != base:
+            d, low, high = ex.paired_difference(base_rows, rows)
+            verdict = "better" if low > 0 else "worse" if high < 0 else "no clear difference"
+            line += f"{100 * d:+.1f} points ({100 * low:+.1f} to {100 * high:+.1f}), {verdict}"
+        print(line)
+
+
+@app.command()
+def promote(run_name: str = typer.Argument("latest")) -> None:
+    """Make a run the default for the app and `analyze`."""
+    folder = ex.find_run(run_name)
+    print(f"{folder.name} -> {ex.promote(folder)}")
+
+
+@app.command()
+def analyze(
+    video: Path,
+    arm: Arm = Arm.right,
+    mirrored: Annotated[bool, typer.Option(help="For selfie video and THETIS clips")] = False,
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Write an overlay mp4")] = None,
+) -> None:
+    """Analyse one swing video."""
+    from .analyzer import SwingAnalyzer
+    from .video import write_overlay
+
+    hand = ("left" if arm == "right" else "right") if mirrored else arm.value
+    a = SwingAnalyzer.from_bundle().video(video, hand)
+    print(f"Stroke: {a.stroke}")
+    for f in a.findings:
+        print(f"  {f.label:36} {f.value:7.2f} {f.unit:8} experts {f.low:.2f} to {f.high:.2f}")
+    for f in a.findings:
+        if f.tip:
+            print(f"Tip: {f.tip}")
+    if out:
+        write_overlay(video, a, out)
+        print(f"Wrote {out}")
+
+
+@app.command()
+def components() -> None:
+    """List everything that a config can choose from."""
+    from .classifiers import CLASSIFIERS
+    from .datasets import DATASETS
+    from .features import FEATURES
+    from .metrics import METRICS
+    from .pose import POSE_MODELS
+    from .segmentation import SEGMENTERS
+    from .tracking import TRACKERS
+
+    for r in (DATASETS, POSE_MODELS, TRACKERS, SEGMENTERS, FEATURES, CLASSIFIERS):
+        print(f"{r.kind:18} {', '.join(r.names())}")
+    print(f"{'metrics':18} {', '.join(METRICS)}")
+
+
+@app.command(name="app")
+def web_app() -> None:
+    """Start the web app."""
+    page = Path(__file__).with_name("app.py")
+    raise SystemExit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(page)]))
+
+
+def main() -> None:
+    try:
+        app()
+    except (FileNotFoundError, KeyError, ValueError) as e:
+        message = e.args[0] if isinstance(e, KeyError) else e
+        raise SystemExit(f"Error: {message}") from None
+
+
+if __name__ == "__main__":
+    main()

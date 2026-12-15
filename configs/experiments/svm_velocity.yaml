@@ -1,0 +1,6 @@
+extends: ../baseline.yaml
+name: svm_velocity
+description: Does adding joint velocity help the SVM?
+classifier:
+  params:
+    features: {params: {velocity: true}}

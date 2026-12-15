@@ -1,0 +1,92 @@
+"""Data passed between pipeline stages. Stages only know these types, never each other."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+
+STROKES = ("forehand", "backhand", "serve")
+
+
+class SwingError(ValueError):
+    """A clip can't be analysed. The message is written for the end user."""
+
+
+@dataclass(frozen=True)
+class Detections:
+    """Everyone found in one frame, in pixels."""
+
+    boxes: np.ndarray  # (N, 5): x1, y1, x2, y2, score
+    keypoints: np.ndarray  # (N, 17, 3): x, y, confidence, in COCO order
+
+    @classmethod
+    def empty(cls) -> Detections:
+        return cls(np.zeros((0, 5), np.float32), np.zeros((0, 17, 3), np.float32))
+
+
+@dataclass(frozen=True)
+class PoseSequence:
+    """One player over a whole clip. Frames where the player was lost are NaN."""
+
+    keypoints: np.ndarray  # (T, 17, 3): x, y, confidence, in pixels
+    fps: float
+    size: tuple[int, int]  # width, height
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(path, kp=self.keypoints, fps=self.fps, size=self.size)
+
+    @classmethod
+    def load(cls, path: Path) -> PoseSequence:
+        with np.load(path) as d:
+            w, h = d["size"]
+            return cls(d["kp"], float(d["fps"]), (int(w), int(h)))
+
+
+@dataclass(frozen=True)
+class Swing:
+    """A cleaned clip in canonical form: right-handed, torso-length units, y up, fixed rate."""
+
+    joints: np.ndarray  # (T, 17, 2)
+    pixels: np.ndarray  # (T, 17, 2): smoothed, not flipped, for drawing
+    fps: float
+    hand: str  # racket hand as it appears in the video: "left" or "right"
+    visible: float  # share of body keypoints that were detected
+
+
+@dataclass(frozen=True)
+class Phases:
+    """Frame indices into a Swing."""
+
+    start: int
+    back_end: int
+    peak: int
+    end: int
+
+    def as_dict(self) -> dict[str, int]:
+        return asdict(self)
+
+    def name_at(self, i: int) -> str:
+        if i < self.start:
+            return "Ready"
+        if i < self.back_end:
+            return "Backswing"
+        if i < self.peak - 1:
+            return "Forward swing"
+        if i <= self.peak + 1:
+            return "Peak speed"
+        return "Follow-through" if i <= self.end else "Recovery"
+
+
+@dataclass(frozen=True)
+class Clip:
+    """One labelled video in a dataset."""
+
+    id: str
+    video: Path
+    stroke: str
+    player: str  # used to keep a player out of both train and test
+    expert: bool | None = None
+    group: str = ""  # finer label, such as a stroke variant; used for repeatability

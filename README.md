@@ -1,0 +1,92 @@
+# Tennis Motion AI
+
+Analyze tennis swings from video. The system tracks the player, names the stroke, splits a forehand
+into phases, and compares it with expert players.
+
+It's built for experiments: every stage can be swapped from a config file, and every run is saved so
+that you can compare it with the baseline.
+
+```mermaid
+flowchart LR
+  V[Video] --> P[Pose model] --> T[Tracker] --> C[(Pose cache)]
+  C --> N[Preprocess] --> K[Classifier] --> S[Stroke]
+  N --> G[Segmenter] --> M[Metrics] --> F[Feedback]
+  R[Expert reference] --> F
+```
+
+## Quick start
+
+You need [uv](https://docs.astral.sh/uv/) and Git.
+
+```bash
+cd python
+uv sync --all-extras          # installs everything into python/.venv
+uv run tmotion download       # THETIS videos, about 1.6 GB
+uv run tmotion extract        # skeletons, about 20 minutes on 2 CPU cores
+uv run tmotion run            # train and evaluate the baseline
+uv run tmotion promote latest # use that model in the app
+uv run tmotion app            # open the web app
+```
+
+## Experiment
+
+```bash
+uv run tmotion components                                      # what can be swapped
+uv run tmotion run -c ../configs/experiments/random_forest.yaml
+uv run tmotion run --set classifier.params.C=1 --name svm_c1   # quick try without a new file
+uv run tmotion compare                                         # every run against the baseline
+```
+
+A config extends the baseline and changes as little as possible:
+
+```yaml
+extends: ../baseline.yaml
+name: random_forest
+classifier: {name: random_forest}
+```
+
+To add your own model, tracker, metric or dataset, see [docs/extending.md](docs/extending.md).
+
+## Results so far
+
+825 clips, 55 players. Players never appear in both train and test. Each score is the average over 5
+different player splits.
+
+| Experiment | Accuracy | Change from baseline (95% interval) |
+|---|---|---|
+| `baseline` (SVM) | 98.0% | |
+| `no_smoothing` | 97.5% | -0.5 points (-1.5 to +0.4) |
+| `random_forest` | 97.2% | -0.8 points (-1.9 to +0.1) |
+| `logistic_regression` | 97.0% | -1.0 points (-2.0 to +0.0) |
+| `svm_velocity` | 96.9% | -1.0 points (-1.8 to -0.4) |
+
+These scores need the correct racket hand. If the hand is guessed from a single clip, the baseline
+drops to 78.5%, so the app asks for it.
+
+## Known limits
+
+- **2D, one front camera.** Turn angles are estimated from how narrow the body looks.
+- **No ball.** THETIS has practice swings at about 18 FPS. Peak hand speed stands in for contact.
+- **Not tested on rallies or phone video.**
+- **Phases have no ground truth.** They were only checked by eye on a few dozen frames.
+- **Tips are hints.** All metrics together tell experts from beginners only moderately (AUC 0.73), and
+  no coach has checked the wording.
+
+## Repository
+
+| Folder | Contents |
+|---|---|
+| `python/` | The Python version |
+| `cpp/` | Plan for the C++ version |
+| `shared/` | The contract that both versions follow, with test cases |
+| `configs/` | One file per experiment |
+| `docs/` | [Architecture](docs/architecture.md) and [how to extend it](docs/extending.md) |
+| `data/`, `runs/`, `artifacts/` | Local only, never committed |
+
+## Licences
+
+- This project has no licence yet, so nobody else may reuse the code.
+- **YOLO11** weights (Ultralytics) are AGPL-3.0, or need a paid licence for closed-source products.
+  They are downloaded on first use and aren't part of this repository.
+- **THETIS** states no licence. Don't publish its videos or anything extracted from them. Cite
+  Gourgari et al., *THETIS: Three Dimensional Tennis Shots, a Human Action Dataset*, CVPR Workshops 2013.

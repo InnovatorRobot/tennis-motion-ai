@@ -1,0 +1,4 @@
+extends: ../baseline.yaml
+name: random_forest
+description: A tree model on the same features.
+classifier: {name: random_forest}
