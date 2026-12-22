@@ -20,6 +20,18 @@ never import each other.
 `experiment.py` connects the stages for training, and `analyzer.py` connects the same stages for one
 video. The CLI and the app are thin layers on top.
 
+## Court calibration
+
+`calibrate.py` turns clicked court points into a `Calibration`, saved as one JSON file per camera.
+`court.py` holds the court's size and the mapping, for any stage to import, like `kinematics.py`.
+A calibration describes a camera and not an experiment, so it isn't part of the config.
+
+- **Coordinates:** metres on the ground, origin under the middle of the net. Seen from behind the near
+  baseline, x points right and y points away. All cameras on a court must use the same near end.
+- **Ground only:** `to_court` is right for feet and bounces, and wrong for a ball in the air.
+- **Error:** each point is left out in turn and predicted from the others.
+- **Lens:** one curvature parameter, used only if it cuts that error by at least 20%. It needs 7 points.
+
 ## Decisions
 
 **One canonical swing.** After preprocessing, every swing is right-handed, in torso lengths, at 30 FPS.

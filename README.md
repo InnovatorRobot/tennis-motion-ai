@@ -47,6 +47,19 @@ classifier: {name: random_forest}
 
 To add your own model, tracker, metric or dataset, see [docs/extending.md](docs/extending.md).
 
+## Calibrate a court camera
+
+This is the first step towards court analysis. It maps a fixed camera's pixels to metres on the court.
+
+```bash
+uv run tmotion calibrate match.mp4                              # writes a page for marking the court
+uv run tmotion calibrate match.mp4 --points court-points.json   # writes match.court.json
+```
+
+Mark at least 4 points, and preferably 8 or more. That lets it measure its own error and correct a
+curved lens. Calibrate again if the camera moves or zooms. It has only been tested on simulated
+cameras so far.
+
 ## Results so far
 
 825 clips, 55 players. Players never appear in both train and test. Each score is the average over 5

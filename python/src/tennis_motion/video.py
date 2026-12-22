@@ -30,6 +30,22 @@ def read_frames(path: Path) -> Iterator[np.ndarray]:
         cap.release()
 
 
+def frame_at(path: Path, seconds: float = 0) -> np.ndarray:
+    """One picture from the video."""
+    cap = cv2.VideoCapture(str(path))
+    try:
+        if not cap.isOpened():
+            raise ValueError(f"Can't open this video: {path}")
+        if seconds:
+            cap.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000)
+        ok, frame = cap.read()
+    finally:
+        cap.release()
+    if not ok:
+        raise ValueError(f"This video has no picture at {seconds:g} seconds: {path}")
+    return frame
+
+
 def extract_pose(path: Path, model: PoseModel, tracker: PlayerTracker) -> PoseSequence:
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():

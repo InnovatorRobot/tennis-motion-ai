@@ -112,6 +112,45 @@ def analyze(
 
 
 @app.command()
+def calibrate(
+    video: Path,
+    points: Annotated[
+        Path | None, typer.Option("--points", "-p", help="The file saved by the click page")
+    ] = None,
+    at: Annotated[float, typer.Option(help="Use the picture at this many seconds")] = 0,
+) -> None:
+    """Map a fixed camera to the court. Run it without --points first, to mark the court."""
+    import cv2
+
+    from . import calibrate as cal
+    from .video import frame_at
+
+    frame = frame_at(video, at)
+    if points is None:
+        page = video.with_suffix(".court.html")
+        cal.write_click_page(frame, page)
+        print(f"Open {page} in a browser, mark the court and save the points. Then run:")
+        print(f'  tmotion calibrate "{video}" --points <the saved court-points.json>')
+        return
+    size = (frame.shape[1], frame.shape[0])
+    c = cal.calibrate(cal.read_points(points, size), size)
+    out, picture = video.with_suffix(".court.json"), video.with_suffix(".court.jpg")
+    c.save(out)
+    if not cv2.imwrite(str(picture), cal.draw_court(frame, c)):
+        raise ValueError(f"Can't write {picture}")
+    if c.errors:
+        worst = max(c.errors, key=c.errors.__getitem__)
+        mean = sum(c.errors.values()) / len(c.errors)
+        print(f"Error on points left out of the fit: {mean:.2f} m on average, over {len(c.errors)}")
+        print(f"Largest: {c.errors[worst]:.2f} m at {worst}")
+    else:
+        print("The error is unknown with so few points. Mark 8 or more to measure it.")
+    print(f"Lens correction: {'on' if c.lens else 'not needed or not enough points'}")
+    print(f"Wrote {out}")
+    print(f"Check that the drawn lines cover the real ones: {picture}")
+
+
+@app.command()
 def components() -> None:
     """List everything that a config can choose from."""
     from .classifiers import CLASSIFIERS
