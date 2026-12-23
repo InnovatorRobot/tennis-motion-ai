@@ -2,6 +2,7 @@ import { act, api, choice, clock, COLORS, drawCourt, h, HALF_H, HALF_W, sharp } 
 
 let resume = null; // where the video was before a change of ends
 const TRAIL = 2, BALL_TRAIL = .5; // seconds
+const RUN_UP = .5; // seconds of video to show before a rally starts
 
 /** Position at time t, between two measurements. Null when it is unknown. */
 function positionAt(player, fps, t) {
@@ -9,6 +10,20 @@ function positionAt(player, fps, t) {
   if (!a) return null;
   const k = t * fps - i;
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+}
+
+/** Start and end in seconds, and [shot, index] pairs, of every rally. */
+function findRallies(R) {
+  const all = new Map();
+  const at = e => {
+    if (!all.has(e.rally)) all.set(e.rally, { number: e.rally + 1, start: Infinity, end: 0, shots: [] });
+    const r = all.get(e.rally);
+    r.start = Math.min(r.start, e.seconds); r.end = Math.max(r.end, e.seconds);
+    return r;
+  };
+  R.shots.forEach((s, i) => at(s).shots.push([s, i]));
+  R.bounces.forEach(at);
+  return [...all.values()].sort((a, b) => a.start - b.start);
 }
 
 /** Time spent per place, as a picture of the court area in one colour. */
@@ -39,6 +54,8 @@ export async function dashboardView(session, { reload, recalibrate }) {
   const length = R.players[0].xy.length / R.fps;
   const heat = R.players.map((p, i) => heatPicture(p, COLORS[i]));
   const rough = R.players.some(p => p.stats.error > .4);
+  const rallies = findRallies(R);
+  let from = 0, span = length, dragging = false; // the part of the video that the timeline shows
   let show = [true, true], showBall = Boolean(R.ball), mode = "live", frame, last = "";
 
   const video = h("video", { src: `/api${path}/preview.mp4`, playsInline: true, muted: true, preload: "auto" });
@@ -54,11 +71,30 @@ export async function dashboardView(session, { reload, recalibrate }) {
   video.onplay = video.onpause = () => { play.textContent = video.paused ? "Play" : "Pause"; };
 
   const seek = t => { video.currentTime = Math.min(Math.max(0, t), Math.max(0, length - .05)); };
-  const pick = e => { const r = lanes.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * length); };
-  lanes.onpointerdown = e => { lanes.setPointerCapture(e.pointerId); pick(e); };
-  lanes.onpointermove = e => { if (e.buttons) pick(e); };
+  const share01 = e => { const r = e.currentTarget.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+  const drag = (canvas, to) => {
+    canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); to(share01(e)); };
+    canvas.onpointermove = e => { if (e.buttons) to(share01(e)); };
+  };
+  // While someone drags, the timeline stays where it is. Otherwise it would run away under the pointer.
+  drag(lanes, k => { dragging = true; seek(from + k * span); });
+  lanes.onpointerup = lanes.onpointercancel = () => { dragging = false; };
+  const whole = h("canvas", { class: "whole", hidden: true, role: "img", "aria-label": "The whole video, with the part that the timeline shows" });
+  drag(whole, k => seek(k * length));
+  const range = h("span", { class: "small soft num" });
+  const scroll = start => { from = Math.min(Math.max(0, start), Math.max(0, length - span)); };
+  const zoom = v => { span = v; whole.hidden = span === length; scroll(video.currentTime - span / 2); update(true); };
+
+  const jump = step => {
+    const t = video.currentTime, starts = rallies.map(r => Math.max(0, r.start - RUN_UP));
+    // "Previous" goes to the start of this rally first, like in a music player.
+    const next = step > 0 ? starts.find(s => s > t + .05) : starts.findLast(s => s < t - 1.5) ?? starts[0];
+    if (next !== undefined) seek(next);
+  };
+  const previous = h("button", { onclick: () => jump(-1) }, "Previous rally"), following = h("button", { onclick: () => jump(1) }, "Next rally");
+  const which = h("span", { class: "small soft num" });
   const keys = e => {
-    if (e.key === " " && e.target.closest?.("button, a, input, select")) return;
+    if (e.key === " " && e.target.closest?.("button, a, input, select, summary")) return;
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (e.key === " ") { e.preventDefault(); toggle(); }
     else if (step) { e.preventDefault(); seek(video.currentTime + step * (e.shiftKey ? 10 : 1)); }
@@ -138,34 +174,62 @@ export async function dashboardView(session, { reload, recalibrate }) {
     if (p) { c.beginPath(); c.arc(p[0] * w, p[1] * height, Math.max(6, w / 110), 0, 7); c.stroke(); }
   }
 
-  /** One lane per player: solid where seen, pale where estimated, empty where unknown. */
-  function drawLanes(t) {
-    const [c, w] = sharp(lanes);
+  /** One lane per player: solid where seen, pale where estimated, empty where unknown. Below them, the rallies. */
+  function paintLanes(c, w) {
+    const x = s => (s - from) / span * w, inside = s => s >= from && s <= from + span;
     R.players.forEach((p, i) => {
-      const y = i * 22 + 4, n = p.xy.length;
+      const y = i * 22 + 4;
       c.globalAlpha = show[i] ? 1 : .25;
       c.fillStyle = "#e4e8e4"; c.fillRect(0, y, w, 16);
-      for (let x = 0; x < w; x++) {
-        const a = Math.floor(x / w * n), b = Math.max(a + 1, Math.floor((x + 1) / w * n));
+      for (let k = 0; k < w; k++) {
+        const a = Math.floor((from + k / w * span) * R.fps), b = Math.max(a + 1, Math.floor((from + (k + 1) / w * span) * R.fps));
         let known = 0, seen = 0;
         for (let j = a; j < b; j++) if (p.xy[j]) { known++; seen += p.seen[j]; }
         if (known * 2 < b - a) continue;
         c.fillStyle = COLORS[i] + (seen * 2 >= known ? "" : "70");
-        c.fillRect(x, y, 1, 16);
+        c.fillRect(k, y, 1, 16);
       }
-      c.globalAlpha = 1;
     });
-    for (const s of R.shots) { // a line for every shot
+    const visible = R.shots.filter(s => inside(s.seconds));
+    if (visible.length * 5 < w) for (const s of visible) { // closer together, the lines would hide everything
       c.globalAlpha = show[s.player] ? 1 : .25;
-      c.fillStyle = "#1b2420"; c.fillRect(s.seconds / length * w - 1, s.player * 22 + 8, 2, 8);
+      c.fillStyle = "#1b2420"; c.fillRect(x(s.seconds) - 1, s.player * 22 + 8, 2, 8);
     }
     c.globalAlpha = 1;
+    paintRallies(c, x, 46, 6);
     c.fillStyle = "#1b2420"; c.font = "12px system-ui";
-    for (const s of session.change_ends) {
-      const x = s / length * w;
-      c.fillRect(x - 1, 2, 2, 42); c.fillText("ends", Math.min(x + 4, w - 28), 56);
+    for (const s of session.change_ends.filter(inside)) {
+      c.fillRect(x(s) - 1, 2, 2, 52); c.fillText("ends", Math.min(x(s) + 4, w - 28), 66);
     }
-    c.fillRect(Math.min(w - 3, t / length * w), 0, 3, 46);
+  }
+  function paintRallies(c, x, y, height) {
+    c.fillStyle = "#59645e";
+    for (const r of rallies) c.fillRect(x(r.start), y, Math.max(1, x(r.end) - x(r.start)), height);
+  }
+  /** Draws again only when something other than the time changed: a long match has a lot to draw. */
+  const still = h("canvas");
+  let drawn = "";
+  function drawLanes(t) {
+    if (!dragging && (t < from || t > from + span)) scroll(t - span * .1);
+    const [c, w, height] = sharp(lanes), key = [from, span, w, show, lanes.width].join();
+    if (key !== drawn) {
+      drawn = key;
+      still.width = lanes.width; still.height = lanes.height;
+      const d = still.getContext("2d");
+      d.scale(lanes.width / w, lanes.height / height);
+      paintLanes(d, w);
+      range.textContent = span < length ? `${clock(from)} to ${clock(from + span)}` : "";
+    }
+    c.drawImage(still, 0, 0, w, height);
+    c.fillStyle = "#1b2420";
+    c.fillRect(Math.min(w - 3, Math.max(0, (t - from) / span * w)), 0, 3, 54);
+    if (whole.hidden) return;
+    const [o, ow, oh] = sharp(whole);
+    o.fillStyle = "#e4e8e4"; o.fillRect(0, 0, ow, oh);
+    o.fillStyle = "#fff"; o.fillRect(from / length * ow, 0, Math.max(6, span / length * ow), oh);
+    paintRallies(o, s => s / length * ow, 5, oh - 10);
+    o.strokeStyle = "#1b2420"; o.lineWidth = 2;
+    o.strokeRect(Math.min(ow - 7, from / length * ow + 1), 1, Math.max(4, span / length * ow - 2), oh - 2);
   }
 
   function update(force) {
@@ -175,6 +239,9 @@ export async function dashboardView(session, { reload, recalibrate }) {
     last = key;
     drawBall(t); drawMap(t); drawLanes(t);
     time.textContent = `${clock(t)} / ${clock(length)}`;
+    const now = rallies.findLast(r => r.start - RUN_UP <= t + .05);
+    which.textContent = !now ? "" : t <= now.end + .5 ? `Rally ${now.number} of ${rallies.length}` : `After rally ${now.number} of ${rallies.length}`;
+    previous.disabled = !now; following.disabled = !rallies.some(r => r.start - RUN_UP > t + .05);
     lanes.setAttribute("aria-valuenow", Math.round(t));
     lanes.setAttribute("aria-valuetext", clock(t));
   }
@@ -250,22 +317,34 @@ export async function dashboardView(session, { reload, recalibrate }) {
     h("td", {}, h("span", { class: `key p${s.player}` }), names[s.player]),
     h("td", {}, word(s.stroke)),
     h("td", {}, landed[i] ? { in: "In", out: "Out", unclear: "Too close to tell" }[landed[i].call] : "Not seen"));
-  const rallies = [...new Set(R.shots.map(s => s.rally))];
-  const shotList = R.shots.length ? h("div", { class: "numbers" },
-    h("h2", {}, "Shots"),
-    h("div", { class: "scroll tall", tabIndex: 0, role: "region", "aria-label": "Shots" }, h("table", { class: "stats shots" },
+  /** The rows are made when someone opens the rally, because a long match has thousands of shots. */
+  const rallyPart = r => {
+    const fill = () => box.childElementCount > 1 || box.append(h("table", { class: "stats shots" },
       h("thead", {}, h("tr", {}, ["Time", "Player", "Stroke", "Landed"].map(t => h("th", { scope: "col" }, t)))),
-      rallies.map(r => { // one body per rally
-        const mine = R.shots.map((s, i) => [s, i]).filter(([s]) => s.rally === r);
-        return h("tbody", {}, h("tr", {}, h("th", { colSpan: 4, scope: "rowgroup" }, `Rally ${r + 1}: ${mine.length} ${mine.length === 1 ? "shot" : "shots"}`)),
-          mine.map(([s, i]) => shotRow(s, i)));
-      }))),
+      h("tbody", {}, r.shots.map(([s, i]) => shotRow(s, i)))));
+    const box = h("details", { ontoggle: () => box.open && fill() }, h("summary", {}, `Rally ${r.number}: ${r.shots.length} ${r.shots.length === 1 ? "shot" : "shots"}`,
+      h("span", { class: "small soft num" }, ` from ${clock(r.start)} to ${clock(r.end)}`)));
+    if (rallies.length === 1) { fill(); box.open = true; }
+    return box;
+  };
+  const shotList = R.shots.length ? h("div", { class: "numbers" },
+    h("h2", {}, "Rallies"),
+    h("div", { class: "scroll tall rallies", tabIndex: 0, role: "region", "aria-label": "Rallies" }, rallies.map(rallyPart)),
     h("p", { class: "small soft" }, "Shots, strokes and landings are found automatically, so some can be missing or wrong.")) : null;
-  const file = (n, text) => h("a", { class: "button", href: `/api${path}/files/${n}`, download: "" }, text);
+  const file = (n, text) => h("a", { href: `/api${path}/files/${n}`, download: "", onclick: () => { menu.open = false; } }, text);
+  const menu = h("details", { class: "menu" }, h("summary", { class: "button" }, "Export"), h("div", {},
+    file("positions.csv", "Positions (table)"), R.ball && file("ball.csv", "Ball (table)"), R.ball && file("shots.csv", "Shots (table)"),
+    R.ball && file("bounces.csv", "Bounces (table)"), file("stats.json", "Movement (JSON)"), K && file("kpis.json", "Rallies and shots (JSON)"),
+    file("heatmap.png", "Heatmap (picture)")));
+  const outside = e => { if (!menu.contains(e.target)) menu.open = false; };
+  menu.onkeydown = e => { if (e.key === "Escape" && menu.open) { menu.open = false; menu.firstChild.focus(); } };
+  const spans = [600, 60, 10].filter(s => s * 1.5 < length).slice(0, 3);
+  const zooms = spans.length > 0 && h("div", { class: "row" },
+    choice("Timeline", [["All", length], ...spans.map(s => [s < 60 ? `${s} s` : `${s / 60} min`, s])], length, zoom), range);
   return {
     el: h("div", {},
       h("div", { class: "top" }, h("h1", {}, session.name), h("div", { class: "row" },
-        file("positions.csv", "Export positions"), R.ball && file("ball.csv", "Export ball"), R.ball && file("shots.csv", "Export shots"), R.ball && file("bounces.csv", "Export bounces"), file("stats.json", "Export statistics"), file("heatmap.png", "Export heatmap"),
+        menu,
         h("button", { onclick: recalibrate }, "Mark court again"))),
       R.moved && h("p", { class: "hint moved" }, `The camera moved after ${clock(R.moved.seconds)}, so positions after that can be about ${R.moved.metres.toFixed(1)} m off. `
         + "Cut the video there, import the second part as a new match, and mark its court."),
@@ -277,7 +356,8 @@ export async function dashboardView(session, { reload, recalibrate }) {
               choice("Speed", [["0.25x", .25], ["0.5x", .5], ["1x", 1], ["2x", 2]], 1, v => { video.playbackRate = v; }),
               R.ball && h("label", { class: "check" },
                 h("input", { type: "checkbox", checked: true, onchange: e => { showBall = e.target.checked; update(true); } }), "Show ball")),
-            lanes, ends)),
+            rallies.length > 0 && h("div", { class: "row" }, previous, following, which),
+            whole, lanes, zooms, ends)),
         h("div", { class: "side" }, map, where,
           choice("Map", [["Live", "live"], ["Heatmap", "heat"], ...(R.ball ? [["Shots", "shots"]] : [])], "live", v => { mode = v; update(true); }),
           choice("Players", [["Both", 2], ...names.map((n, i) => [n, i])], 2, v => { show = [v !== 1, v !== 0]; update(true); })),
@@ -286,10 +366,11 @@ export async function dashboardView(session, { reload, recalibrate }) {
             any && " “4 of 6” means 4 out of the 6 that could be judged. Shots landing too close to a line or out of sight aren't counted, and neither are serves. A deep shot lands within 3 m of the baseline, and near the middle means within 1.5 m of the court's middle line. A hitting position is behind or inside the baseline. Typical is the middle value.",
             R.ball && ` The ball was found in ${share(R.ball.found)} of the pictures, and isn't drawn in the others.`)),
         shotList)),
-    ready: () => { addEventListener("keydown", keys); loop(); },
+    ready: () => { addEventListener("keydown", keys); addEventListener("pointerdown", outside); loop(); },
     leave: () => {
       cancelAnimationFrame(frame);
       removeEventListener("keydown", keys);
+      removeEventListener("pointerdown", outside);
       video.removeAttribute("src"); video.load();
     },
   };

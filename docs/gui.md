@@ -19,7 +19,8 @@ Sessions            New session           Mark the court             Analysing
                      +--------------------------+-------------+
                      | video                    | map from    |
                      | play, speed              | above: live |
-                     | one timeline per player  | heat, shots |
+                     | previous and next rally  | heat, shots |
+                     | one timeline per player  |             |
                      | "Players changed ends"   | who to show |
                      +--------------------------+-------------+
                      | shots, movement, zones   |
@@ -36,7 +37,10 @@ With a low camera, a pale oval around each player shows how far off the position
 A match that was analysed before a number existed offers to be analysed again, which takes seconds when the
 slow steps are saved.
 
-Marks on a timeline are shots. Click a time in the list of shots to see it. The app warns when the camera moved.
+Marks on a timeline are shots, and the dark bars below are rallies. Zoom in to 10 minutes, one minute or 10 seconds.
+A strip then shows the whole video, and a click on it goes there. Marks are left out when they would touch each other.
+
+Open a rally in the list, and click a time to see that shot. "Export" has all the files. The app warns when the camera moved.
 
 ## Swing screens
 
