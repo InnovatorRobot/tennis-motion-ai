@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from itertools import islice
 from pathlib import Path
@@ -22,6 +22,7 @@ from .schema import CourtPaths, Detections, PlayerTracks
 from .tracking import COURT_TRACKERS
 from .video import read_frames
 
+Progress = Callable[[float], None]  # gets the share that is done; may raise to stop the work
 Box = tuple[int, int, int, int]  # x1, y1, x2, y2
 
 
@@ -110,7 +111,9 @@ def detect_people(
     return [merge(found[i : i + n], areas, c.size) for i in range(0, len(found), n)]
 
 
-def _people(video: Path, cfg: CourtConfig, c: Calibration, every: int) -> list[Detections]:
+def _people(
+    video: Path, cfg: CourtConfig, c: Calibration, every: int, progress: Progress | None
+) -> list[Detections]:
     """Detections, cached beside the video, because finding people is by far the slowest part."""
     info = video.stat()
     spec = [
@@ -128,9 +131,9 @@ def _people(video: Path, cfg: CourtConfig, c: Calibration, every: int) -> list[D
                 at = np.cumsum(d["count"])[:-1]
                 pairs = zip(np.split(d["boxes"], at), np.split(d["keypoints"], at), strict=True)
                 return [Detections(b, k) for b, k in pairs]
-    found = detect_people(
-        islice(read_frames(video), 0, None, every), POSE_MODELS.build(cfg.pose), c, cfg.detection
-    )
+    frames = read_frames(video, progress)
+    model = POSE_MODELS.build(cfg.pose)
+    found = detect_people(islice(frames, 0, None, every), model, c, cfg.detection)
     if not found:
         raise ValueError(f"This video has no frames: {video}")
     np.savez_compressed(
@@ -149,8 +152,12 @@ def analyze_match(
     calibration: Path | None = None,
     change_ends: list[float] | None = None,
     map_video: bool = True,
+    progress: Progress | None = None,
 ) -> Match:
-    """Results are written beside the video, as <video>.court.*"""
+    """Results are written beside the video, as <video>.court.*
+
+    `progress` follows the search for people, which takes nearly all of the time.
+    """
     calibration = calibration or video.with_suffix(".court.json")
     if not calibration.exists():
         raise CourtError(f"This camera isn't calibrated yet. Run: tmotion calibrate {video}")
@@ -168,7 +175,9 @@ def analyze_match(
         )
     every = max(1, round(fps / cfg.detection.fps))
     fps /= every
-    tracks = COURT_TRACKERS.build(cfg.tracker).track(_people(video, cfg, c, every), c, fps)
+    tracks = COURT_TRACKERS.build(cfg.tracker).track(
+        _people(video, cfg, c, every, progress), c, fps
+    )
     tracks = swap_ends(tracks, fps, change_ends or [])
     paths = to_paths(tracks, c, fps, cfg.positions)
     stats = summarize(paths, cfg.movement)

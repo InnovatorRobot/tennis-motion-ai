@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,10 +18,17 @@ if TYPE_CHECKING:
     from .analyzer import Analysis
 
 
-def read_frames(path: Path) -> Iterator[np.ndarray]:
+def read_frames(
+    path: Path, progress: Callable[[float], None] | None = None
+) -> Iterator[np.ndarray]:
+    """`progress` gets the share that was read. It may raise an exception to stop."""
     cap = cv2.VideoCapture(str(path))
+    total, done = cap.get(cv2.CAP_PROP_FRAME_COUNT), 0
     try:
         while True:
+            if progress and total > 0:
+                progress(min(done / total, 1.0))
+            done += 1
             ok, frame = cap.read()
             if not ok:
                 return
@@ -92,6 +99,41 @@ def write_overlay(src: Path, a: Analysis, dst: Path, slow: float = 2) -> None:
         f = draw(f, a, round(t / a.fps * a.swing.fps))
         out.send(np.ascontiguousarray(f[:h, :w]))
     out.close()
+
+
+def write_preview(
+    src: Path,
+    dst: Path,
+    height: int = 1080,
+    progress: Callable[[float], None] | None = None,
+) -> None:
+    """An mp4 that every browser can play, with the same frame timing as the analysis."""
+    import imageio_ffmpeg
+
+    cap = cv2.VideoCapture(str(src))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    cap.release()
+    out = None
+    try:
+        for f in read_frames(src, progress):
+            if out is None:
+                k = min(1.0, height / f.shape[0])
+                size = (round(f.shape[1] * k / 2) * 2, round(f.shape[0] * k / 2) * 2)
+                # A key frame every second and the index first, so that seeking is quick.
+                options = ["-g", str(max(1, round(fps))), "-movflags", "+faststart"]
+                out = imageio_ffmpeg.write_frames(
+                    str(dst), size, fps=fps, pix_fmt_in="bgr24", macro_block_size=2, quality=6,
+                    output_params=options,
+                )  # fmt: skip
+                out.send(None)
+            if (f.shape[1], f.shape[0]) != size:
+                f = cv2.resize(f, size, interpolation=cv2.INTER_AREA)
+            out.send(np.ascontiguousarray(f))
+    finally:
+        if out:
+            out.close()
+    if out is None:
+        raise ValueError(f"This video has no frames: {src}")
 
 
 def key_frames(src: Path, a: Analysis) -> list[tuple[str, np.ndarray]]:

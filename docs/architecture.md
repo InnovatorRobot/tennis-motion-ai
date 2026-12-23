@@ -17,6 +17,8 @@ never import each other.
 | Metrics | functions with `@metric` | `Swing` and `Phases` | One number each |
 | Feedback | `compare_to_reference` | Metrics and reference | `Finding` per metric |
 
+`gui/` is the browser interface for matches, described in [gui.md](gui.md).
+
 `experiment.py` connects the stages for training, and `analyzer.py` connects the same stages for one
 video. The CLI and the app are thin layers on top.
 

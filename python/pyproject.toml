@@ -18,13 +18,14 @@ dependencies = [
 
 [project.optional-dependencies]
 app = ["pandas>=2.2", "streamlit>=1.50"]
+gui = ["starlette>=0.40", "uvicorn>=0.30"]
 fast = ["openvino>=2024.3"]
 
 [project.scripts]
 tmotion = "tennis_motion.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.9"]
+dev = ["httpx>=0.27", "pytest>=8", "ruff>=0.9", "starlette>=0.40"]
 
 [build-system]
 requires = ["hatchling"]

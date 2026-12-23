@@ -85,6 +85,8 @@ class YoloOnnxPose(PoseModel):
         path = Path(weights) if weights.endswith(".onnx") else fetch_weights(weights)
         self.ov = None
         if os.environ.get("TMOTION_RUNTIME") != "onnxruntime":
+            # OpenVINO reports every import to its makers unless this is set.
+            os.environ.setdefault("OPENVINO_TELEMETRY_OPTOUT", "1")
             try:
                 import openvino
 
@@ -121,8 +123,10 @@ class YoloOnnxPose(PoseModel):
 
         queue = self.ov.AsyncInferQueue(self.net)
         queue.set_callback(done)
-        for i, f in enumerate(frames):
-            x, meta = letterbox(f)
-            queue.start_async({0: x}, (i, meta))
-        queue.wait_all()
+        try:
+            for i, f in enumerate(frames):
+                x, meta = letterbox(f)
+                queue.start_async({0: x}, (i, meta))
+        finally:  # `frames` may raise to cancel, and dropping a busy queue crashes Python
+            queue.wait_all()
         return [found[i] for i in range(len(found))]

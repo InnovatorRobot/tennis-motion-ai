@@ -197,9 +197,24 @@ def components() -> None:
     print(f"{'metrics':18} {', '.join(METRICS)}")
 
 
+@app.command()
+def gui(
+    port: int = 8600,
+    browser: Annotated[bool, typer.Option(help="Open the page in your browser")] = True,
+) -> None:
+    """Start the match screens: import, calibrate, analyse and review a video."""
+    try:
+        import uvicorn  # noqa: F401  (only installed with the gui extra)
+
+        from .gui import serve
+    except ImportError as e:
+        raise SystemExit(f"The GUI isn't installed ({e}). Run: uv sync --all-extras") from None
+    serve(port, browser)
+
+
 @app.command(name="app")
 def web_app() -> None:
-    """Start the web app."""
+    """Start the web app for single swings."""
     page = Path(__file__).with_name("app.py")
     raise SystemExit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(page)]))
 

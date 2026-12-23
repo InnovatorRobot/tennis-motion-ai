@@ -47,7 +47,17 @@ classifier: {name: random_forest}
 
 To add your own model, tracker, metric or dataset, see [docs/extending.md](docs/extending.md).
 
-## Map a match
+## Match screens
+
+```bash
+uv run tmotion gui
+```
+
+This opens a page in your browser where you import a match video, mark the court, start the analysis and
+review it: the video in sync with a map from above, heatmaps, distance and speed. It runs on this computer
+only, and the videos stay here, in `data/sessions/`. See [docs/gui.md](docs/gui.md).
+
+## Map a match from the command line
 
 Use a fixed, raised camera that sees the whole court. This follows both players of a singles match.
 
@@ -71,8 +81,9 @@ Mark at least 4 court points, and preferably 8 or more, so that the calibration 
 error and correct a curved lens. Calibrate again if the camera moves or zooms.
 
 **This hasn't been tested on real match video yet**, only on simulated cameras and on photos of people
-pasted onto a drawn court. It is also slow without a GPU: about 5 times the length of the video on 4 CPU
-cores. The detections are saved, so running it again is quick.
+pasted onto a drawn court. On 4 CPU cores, the search
+for players takes a little longer than the video itself, or about 5 times as long without OpenVINO (which
+`--all-extras` installs). The detections are saved, so running it again is quick.
 
 ## Results so far
 

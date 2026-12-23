@@ -1,0 +1,76 @@
+export function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on") || (k in el && typeof v !== "string")) el[k] = v;
+    else if (v !== undefined && v !== null) el.setAttribute(k, v);
+  }
+  el.append(...children.flat().filter(c => c !== null && c !== undefined));
+  return el;
+}
+
+let hide;
+export function notice(text) {
+  const n = document.getElementById("notice");
+  n.textContent = text;
+  n.hidden = false;
+  clearTimeout(hide);
+  hide = setTimeout(() => { n.hidden = true; }, 7000);
+}
+
+export async function api(method, path, body) {
+  let r;
+  try {
+    r = await fetch("/api" + path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body && JSON.stringify(body),
+    });
+  } catch {
+    throw Error("The program isn't running any more. Start it again with: tmotion gui");
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Error(data.error ?? "Something went wrong.");
+  return data;
+}
+
+/** Run an action from a button: no double clicks, and errors are shown. */
+export const act = f => async e => {
+  const b = e?.currentTarget;
+  if (b) b.disabled = true;
+  try { await f(e); } catch (err) { notice(err.message); } finally { if (b) b.disabled = false; }
+};
+
+export function clock(s) {
+  s = Math.max(0, Math.floor(s));
+  const m = Math.floor(s / 60) % 60, hours = Math.floor(s / 3600);
+  return (hours ? hours + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0");
+}
+
+/** Size a canvas for the screen's sharpness. Drawing then uses CSS pixels. */
+export function sharp(canvas, ratio) {
+  const w = canvas.clientWidth, height = ratio ? w * ratio : canvas.clientHeight;
+  const d = window.devicePixelRatio || 1;
+  if (ratio) canvas.style.height = height + "px";
+  if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(height * d)) {
+    canvas.width = Math.round(w * d);
+    canvas.height = Math.round(height * d);
+  }
+  const c = canvas.getContext("2d");
+  c.setTransform(d, 0, 0, d, 0, 0);
+  c.clearRect(0, 0, w, height);
+  return [c, w, height];
+}
+
+export const COLORS = ["#ee7d1b", "#2f86dc"];
+export const HALF_W = 9, HALF_H = 17; // metres shown around the middle of the net
+
+export function drawCourt(c, w, lines) {
+  const s = w / (2 * HALF_W), at = ([x, y]) => [(x + HALF_W) * s, (HALF_H - y) * s];
+  const line = (a, b) => { c.beginPath(); c.moveTo(...at(a)); c.lineTo(...at(b)); c.stroke(); };
+  c.strokeStyle = "#fff";
+  c.lineWidth = Math.max(1, s / 10);
+  for (const [a, b] of lines) line(a, b);
+  c.strokeStyle = "#b9c8c0";
+  line([-6.4, 0], [6.4, 0]);
+  return [at, s];
+}
