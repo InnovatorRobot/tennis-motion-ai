@@ -24,6 +24,7 @@ FIND, READ = 224, 256  # input sizes of the two models, in pixels
 COCO = [0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]  # among the 33 points
 CENTER, EDGE = 33, 34  # two extra points: the hips, and the edge of a circle around the body
 MARGIN = 1.25
+FITS = 0.2  # a crop may be this far off, as a share of the circle, before looking again
 
 
 def anchors() -> np.ndarray:
@@ -162,7 +163,10 @@ class MediaPipePose(PoseModel):
         points = self.points(frame, center, edge)
         if points is None:
             return None
-        # Now the hips are known, so look again with a crop that fits.
+        # Now the hips are known, so look again with a crop that fits, unless the first one did.
+        off = np.linalg.norm(points[[CENTER, EDGE], :2] - [center, edge], axis=1).max()
+        if off < FITS * np.linalg.norm(edge - center):
+            return points[COCO].astype(np.float32)
         better = self.points(frame, points[CENTER, :2], points[EDGE, :2])
         return (points if better is None else better)[COCO].astype(np.float32)
 

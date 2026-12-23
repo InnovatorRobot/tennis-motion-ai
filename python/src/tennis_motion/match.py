@@ -6,12 +6,16 @@ import csv
 import hashlib
 import inspect
 import json
+import os
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict, dataclass, field, fields, replace
 from functools import cache
-from itertools import islice
+from itertools import islice, pairwise
 from pathlib import Path
+from queue import Full, Queue
 from typing import Any
 
 import cv2
@@ -34,7 +38,7 @@ from .viewpoint import Viewpoint, viewpoint
 # Share of the expected height. Players bending down were at least 0.54, and a head alone 0.25.
 SMALLEST = 0.45
 # Shares of the time after which the steps end. Measured on clips of 30 and 60 frames per second.
-BALL, PATH, FIND, JOINTS = 0.20, 0.30, 0.77, 0.97
+FIND, PATH, JOINTS = 0.62, 0.72, 0.95
 TOGETHER = 8  # frames in memory at once, which can be 4K
 Progress = Callable[[float], None]  # gets the share that is done; may raise to stop the work
 Box = tuple[int, int, int, int]  # x1, y1, x2, y2
@@ -144,18 +148,40 @@ def no_joints(tracks: PlayerTracks) -> np.ndarray:
     return np.isfinite(tracks.boxes[..., 0]) & ~known
 
 
+def fill_boxes(tracks: PlayerTracks, wanted: np.ndarray, longest: int) -> None:
+    """Guess the missing boxes in `wanted` pictures, from the ones before and after.
+
+    Guesses have a score of 0. Gaps of more than `longest` pictures stay empty.
+    """
+    for boxes, keypoints in zip(tracks.boxes, tracks.keypoints, strict=True):
+        at = np.flatnonzero(np.isfinite(boxes[:, 0]))
+        for a, b in pairwise(at.tolist()):
+            if 1 < b - a <= longest:
+                t = a + 1 + np.flatnonzero(wanted[a + 1 : b])
+                boxes[t] = boxes[a] + (t[:, None] - a) / (b - a) * (boxes[b] - boxes[a])
+                boxes[t, 4] = keypoints[t] = 0
+
+
 def add_joints(
     frames: Iterable[np.ndarray], model: PoseModel, tracks: PlayerTracks, every: int
-) -> Iterator[np.ndarray]:
-    """Passes frames on, and fills in the joints of the players in `tracks` on the way."""
+) -> None:
+    """Fills in the joints of the players in `tracks`, for several pictures at once."""
     missing = no_joints(tracks)
-    for i, f in enumerate(frames):
-        t = i // every
-        if i % every == 0 and t < missing.shape[1] and missing[:, t].any():
-            p = missing[:, t]
-            d = model.add_joints(f, Detections(tracks.boxes[p, t], tracks.keypoints[p, t]))
-            tracks.keypoints[p, t] = d.keypoints
-        yield f
+
+    def place(f: np.ndarray, t: int) -> None:
+        p = missing[:, t]
+        d = model.add_joints(f, Detections(tracks.boxes[p, t], tracks.keypoints[p, t]))
+        tracks.keypoints[p, t] = d.keypoints
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        waiting: deque[Future] = deque()
+        for t, f in enumerate(islice(frames, 0, None, every)):
+            if t < missing.shape[1] and missing[:, t].any():
+                waiting.append(pool.submit(place, f, t))
+            if len(waiting) > TOGETHER:  # more would only fill the memory
+                waiting.popleft().result()
+        for w in waiting:
+            w.result()
 
 
 def views(frame: np.ndarray, areas: list[Box]) -> Iterator[np.ndarray]:
@@ -227,10 +253,10 @@ class Steps:
         found = cfg.ball.model_dump() if cfg.ball else None
         spots = Saved(video, "ball.npz", found)
         ball = Saved(video, "path.npz", spots.key, _code(find_path))
-        pauses = [ball.key, _code(near_play)] if cfg.ball and cfg.detection.pause_fps else []
-        people = Saved(video, "npz", *spec, *pauses)
+        people = Saved(video, "npz", *spec)
+        play = [ball.key, _code(near_play)] if cfg.ball else []
         code = _code(COURT_TRACKERS.get(cfg.tracker.name), ground_position)
-        tracks = Saved(video, "tracks.npz", people.key, cfg.tracker.model_dump(), code)
+        tracks = Saved(video, "tracks.npz", people.key, cfg.tracker.model_dump(), code, *play)
         rules = cfg.rallies.model_dump(), _code(find_events, ground_position, near_play)
         events = Saved(video, "events.npz", tracks.key, ball.key, *rules)
         return cls(people, tracks, spots, ball, events)
@@ -257,33 +283,33 @@ def _split(d: dict[str, np.ndarray], *names: str) -> Iterator[tuple[np.ndarray, 
 
 
 def _people(
-    video: Path,
+    frames: Iterable[np.ndarray],
+    video_fps: float,
     cfg: CourtConfig,
     c: Calibration,
     every: int,
-    ball: BallPath | None,
     saved: Saved,
     model: Callable[[], PoseModel],
-    progress: Progress | None,
-) -> tuple[list[Detections], np.ndarray, np.ndarray]:
-    """Detections, and how far the camera moved in every second."""
-    if d := saved.load():
-        return [Detections(*x) for x in _split(d, "boxes", "keypoints")], d["shift"], d["metres"]
-    frames = Watch(read_frames(video, progress), video_info(video).fps, c)
-    search = search_at(ball, every, cfg.detection, c) if ball else None
+) -> None:
+    """Finds and saves everyone in the video, and how far the camera moved in every second."""
+    frames = Watch(frames, video_fps, c)
+    each = search_every(cfg.detection, video_fps / every)
     some: list[int] = []  # the pictures in which people were searched
 
     def chosen() -> Iterator[np.ndarray]:
+        t, f = 0, None
         for t, f in enumerate(islice(frames, 0, None, every)):
-            if search is None or t >= len(search) or search[t]:
+            if t % each == 0:
                 some.append(t)
                 yield f
+        if t % each:  # the last one too, because joints are only placed between two searches
+            some.append(t)
+            yield f
 
     people = detect_people(chosen(), model(), c, cfg.detection)
     if not people:
-        raise ValueError(f"This video has no frames: {video}")
-    count = len(search) if search is not None else len(people)
-    found = [Detections.empty()] * max(count, some[-1] + 1)
+        raise ValueError("This video has no frames")
+    found = [Detections.empty()] * (some[-1] + 1)
     for t, d in zip(some, people, strict=True):
         found[t] = d
     saved.write(
@@ -293,36 +319,67 @@ def _people(
         shift=frames.shift,
         metres=frames.metres,
     )
-    return found, np.array(frames.shift), np.array(frames.metres)
 
 
-def search_at(ball: BallPath, every: int, cfg: DetectionConfig, c: Calibration) -> np.ndarray:
-    """(T,) In which of the pictures, `every` frames apart, are people worth searching?
+def alongside(
+    frames: Iterable[np.ndarray], work: Callable[[Iterator[np.ndarray]], None], pool: Executor
+) -> Iterator[np.ndarray]:
+    """Passes frames on, while `work` gets the same ones in another thread.
 
-    Between rallies, a few per second are enough to know where the players are.
+    It ends when both are done. What goes wrong on one side also stops the other one.
     """
+    queue: Queue = Queue(TOGETHER // 2)
+
+    def given() -> Iterator[np.ndarray]:
+        while (f := queue.get()) is not None:
+            if isinstance(f, BaseException):
+                raise f
+            yield f
+
+    job = pool.submit(work, given())
+
+    def give(f: object) -> None:
+        while not job.done():
+            try:
+                return queue.put(f, timeout=0.2)
+            except Full:
+                pass
+
+    try:
+        for f in frames:
+            give(f)
+            if job.done():
+                break
+            yield f
+    except BaseException as e:
+        give(e)
+        raise
+    give(None)
+    job.result()
+
+
+def search_every(cfg: DetectionConfig, fps: float) -> int:
+    """People are searched in every how many pictures?"""
+    return 1 if cfg.search_fps is None else max(1, round(fps / cfg.search_fps))
+
+
+def in_play(ball: BallPath | None, every: int, count: int, c: Calibration) -> np.ndarray:
+    """(count,) In which of the pictures, `every` frames apart, may a rally be going on?"""
+    if ball is None:
+        return np.ones(count, bool)
     play = near_play(ball, c)
-    search = np.array([play[i : i + every].any() for i in range(0, len(play), every)], bool)
-    if cfg.pause_fps is None:
-        search[:] = True
-    else:
-        search[:: max(1, round(ball.fps / every / cfg.pause_fps))] = True
-    return search
+    return np.array([play[i * every : (i + 1) * every].any() for i in range(count)], bool)
 
 
-def _spots(
-    frames: Iterable[np.ndarray], spec: ComponentSpec, fps: float, saved: Saved
-) -> dict[str, Any]:
+def _spots(frames: Iterable[np.ndarray], spec: ComponentSpec, fps: float, saved: Saved) -> None:
     distinct = Distinct(frames)
     spots = BALL_DETECTORS.build(spec).detect(distinct, fps)
-    d = {
-        "index": np.array(distinct.index),
-        "height": distinct.height,
-        "count": np.array([len(s) for s in spots]),
-        "xy": np.concatenate(spots),
-    }
-    saved.write(**d)
-    return d
+    saved.write(
+        index=np.array(distinct.index),
+        height=distinct.height,
+        count=np.array([len(s) for s in spots]),
+        xy=np.concatenate(spots),
+    )
 
 
 def _ball(d: dict[str, Any], fps: float, saved: Saved, progress: Progress | None) -> BallPath:
@@ -393,26 +450,41 @@ def analyze_match(
     saved = Steps.of(video, cfg, c, every)
     model = cache(lambda: POSE_MODELS.build(cfg.pose))
 
+    search = not (saved.tracks.exists() or saved.people.exists())
+    look = cfg.ball is not None and not saved.spots.exists()
+
+    def people(frames: Iterable[np.ndarray]) -> None:
+        _people(frames, video_fps, cfg, c, every, saved.people, model)
+
+    if search or look:
+        # Both need the whole video, so they share the work of reading it.
+        names = [n for n, ok in (("ball", look), ("players", search)) if ok]
+        step(f"Finding the {' and the '.join(names)}")
+        frames = read_frames(video, _part(progress, 0, FIND))
+        if not look:
+            people(frames)
+        elif not search:
+            _spots(frames, cfg.ball, video_fps, saved.spots)
+        else:  # closing tells `people` to stop when the search for the ball fails
+            with ThreadPoolExecutor(1) as pool, closing(alongside(frames, people, pool)) as both:
+                _spots(both, cfg.ball, video_fps, saved.spots)
     ball = None
     if cfg.ball:
-        spots = saved.spots.load()
-        if spots is None:
-            step("Following the ball")
-            frames = read_frames(video, _part(progress, 0, BALL))
-            spots = _spots(frames, cfg.ball, video_fps, saved.spots)
-        ball = _ball(spots, video_fps, saved.ball, _part(progress, BALL, PATH))
+        ball = _ball(saved.spots.load(), video_fps, saved.ball, _part(progress, FIND, PATH))
     if d := saved.tracks.load():
         by_end, shift, metres = PlayerTracks(d["keypoints"], d["boxes"]), d["shift"], d["metres"]
     else:
-        step("Finding the players")
-        part = _part(progress, PATH if ball else 0, FIND)
-        people, shift, metres = _people(video, cfg, c, every, ball, saved.people, model, part)
-        by_end = COURT_TRACKERS.build(cfg.tracker).track(people, c, fps)
+        p = saved.people.load()
+        people_at = [Detections(*x) for x in _split(p, "boxes", "keypoints")]
+        shift, metres = p["shift"], p["metres"]
+        by_end = COURT_TRACKERS.build(cfg.tracker).track(people_at, c, fps)
+        # Between two searches, only the joints of both players are needed, and only in a rally.
+        each = search_every(cfg.detection, fps)
+        fill_boxes(by_end, in_play(ball, every, len(people_at), c), 2 * each)
         if no_joints(by_end).any():
             step("Following the players")
-            frames = read_frames(video, _part(progress, FIND, JOINTS))
-            deque(add_joints(frames, model(), by_end, every), 0)
-    if not d:
+            frames = read_frames(video, _part(progress, PATH, JOINTS))
+            add_joints(frames, model(), by_end, every)
         arrays = {"keypoints": by_end.keypoints, "boxes": by_end.boxes}
         saved.tracks.write(**arrays, shift=shift, metres=metres)
     moved = moves(shift, metres)

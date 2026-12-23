@@ -132,7 +132,7 @@ def test_cancel_and_changes_during_an_analysis(client, session, monkeypatch):
     monkeypatch.setattr(test_match.FakeRally, "detect", slow)
     client.post(session + "/analysis")
     assert started.wait(10)
-    assert client.get(session).json()["job"]["step"] == "Finding the players"
+    assert client.get(session).json()["job"]["step"] == "Finding the ball and the players"
     assert client.delete(session).status_code == 409
     client.delete(session + "/analysis")
     go.set()

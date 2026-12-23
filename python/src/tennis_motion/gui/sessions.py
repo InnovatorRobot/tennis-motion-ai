@@ -86,7 +86,7 @@ def analyze_session(session: Session, job: Job) -> None:
     session.clear_results()
     done = prepare_preview(session, job, 0.25)
     cfg = court_config()
-    progress = job.progress("Following the ball", done, 0.99)
+    progress = job.progress("Finding the ball and the players", done, 0.99)
     m = analyze_match(
         session.video,
         cfg,

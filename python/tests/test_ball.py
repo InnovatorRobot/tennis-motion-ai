@@ -10,7 +10,7 @@ from test_court import SIZE, camera
 from typer.testing import CliRunner
 
 from tennis_motion.ball import Distinct, find_path
-from tennis_motion.ball.moving_spots import MovingSpots
+from tennis_motion.ball.moving_spots import MovingSpots, connected
 from tennis_motion.cli import app
 from tennis_motion.schema import BallPath
 
@@ -179,3 +179,13 @@ def test_app_gets_shares_of_the_picture():
     b = ball_json(BallPath(xy, np.array([True, False]), 50.0), (1920, 1080))
     assert b == {"fps": 50.0, "xy": [[0.5, 0.25], None], "found": 0.5}
     assert ball_json(None, SIZE) is None
+
+
+def test_connected_pixels_are_the_same_as_in_opencv():
+    rng = np.random.default_rng(0)
+    for share in [0, 0.02, 0.1, 0.3, 0.5, 0.8, 1] * 20:
+        mask = (rng.random(rng.integers(1, 40, 2)) < share).astype(np.uint8)
+        _, _, stats, centres = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        want = sorted(zip(stats[1:, 4].tolist(), centres[1:].round(6).tolist(), strict=True))
+        area, xy = connected(mask)
+        assert sorted(zip(area.tolist(), xy.round(6).tolist(), strict=True)) == want

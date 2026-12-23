@@ -7,6 +7,7 @@ pieces that explains the most frames without the ball having to jump.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -31,10 +32,23 @@ def _weights(offsets: tuple[int, ...]) -> np.ndarray:
     return np.linalg.pinv(a)[-1]
 
 
+def far(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """(N,) distances. Much quicker than np.linalg.norm for a few points."""
+    x, y = (a - b).T
+    return np.hypot(x, y)
+
+
 def predict(t: list[int], xy: list[np.ndarray], at: int) -> np.ndarray:
     """Where a smooth curve through the nearest points continues. Expects `t` in order."""
-    near = sorted(range(len(t)), key=lambda i: abs(t[i] - at))[: 6 if len(t) >= 5 else 3]
-    return _weights(tuple(t[i] - at for i in near)) @ np.array([xy[i] for i in near])
+    n = 6 if len(t) >= 5 else 3
+    if at > t[-1]:
+        t, xy = t[: -n - 1 : -1], xy[: -n - 1 : -1]
+    elif at < t[0]:
+        t, xy = t[:n], xy[:n]
+    else:
+        near = sorted(range(len(t)), key=lambda i: abs(t[i] - at))[:n]
+        t, xy = [t[i] for i in near], [xy[i] for i in near]
+    return _weights(tuple([x - at for x in t])) @ np.array(xy)
 
 
 def grow(spots: list[np.ndarray], start: int, three: list[int], slack: float) -> dict[int, int]:
@@ -49,8 +63,8 @@ def grow(spots: list[np.ndarray], start: int, three: list[int], slack: float) ->
             if not 0 <= at < len(spots):
                 break
             i, j = (-1, -2) if way == 1 else (0, 1)
-            speed = np.linalg.norm(xy[i] - xy[j]) / abs(t[i] - t[j])
-            miss = np.linalg.norm(spots[at] - predict(t, xy, at), axis=1)
+            speed = math.dist(xy[i], xy[j]) / abs(t[i] - t[j])
+            miss = far(spots[at], predict(t, xy, at))
             if len(miss) and miss.min() < slack * (1 + missed) + 0.15 * speed:
                 index[at] = int(miss.argmin())
                 where = len(t) if way == 1 else 0
@@ -65,8 +79,10 @@ def grow(spots: list[np.ndarray], start: int, three: list[int], slack: float) ->
 def rate(t: list[int], xy: np.ndarray, crowd: np.ndarray, slack: float, brisk: float) -> float:
     """At most the number of frames. A ball flies smoothly, gets somewhere, and is alone."""
     others = [[*t[:i], *t[i + 1 :]] for i in range(len(t))]
+    points = list(xy)
     off = [
-        np.linalg.norm(predict(o, np.delete(xy, i, 0), t[i]) - xy[i]) for i, o in enumerate(others)
+        math.dist(predict(o, [*points[:i], *points[i + 1 :]], t[i]), xy[i])
+        for i, o in enumerate(others)
     ]
     step = np.linalg.norm(np.diff(xy, axis=0), axis=1) / np.diff(t)
     steady = np.clip(1 - np.array(off) / (slack + 0.1 * np.median(step)), -1, 1)
@@ -102,12 +118,14 @@ def pieces(
         speed = np.linalg.norm(v, axis=-1)
         # Start only from places that aren't full of other spots. Growing may enter them.
         ok = (speed > slowest) & (speed < fastest) & (crowd[t + 1] <= 4)
-        for i, j in np.argwhere(ok):
-            miss = np.linalg.norm(c - (b[j] + v[i, j]), axis=1)
-            k = int(miss.argmin())
-            if miss[k] > slack + 0.15 * speed[i, j] or (t, int(i), int(j)) in used:
+        i, j = np.nonzero(ok)
+        gap = (b[j] + v[i, j])[:, None] - c
+        miss = np.hypot(gap[..., 0], gap[..., 1])
+        go = miss.min(1) <= slack + 0.15 * speed[i, j]
+        for three in zip(i[go].tolist(), j[go].tolist(), miss[go].argmin(1).tolist(), strict=True):
+            if (t, *three[:2]) in used:
                 continue
-            index = grow(spots, t, [int(i), int(j), k], slack)
+            index = grow(spots, t, list(three), slack)
             f = list(index)
             used.update((x, index[x], index[x + 1]) for x in f if x + 1 in index)
             if len(f) < 5:

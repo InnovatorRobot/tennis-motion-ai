@@ -44,6 +44,8 @@ def to_paths(
 ) -> CourtPaths:
     """Smoothed positions on the court."""
     raw = ground_position(tracks.keypoints, tracks.boxes, court)
+    # A box that was only guessed, and in which nobody was recognized, isn't a sighting.
+    raw[(tracks.boxes[..., 4] == 0) & (tracks.keypoints[..., 2] <= 0.3).all(-1)] = np.nan
     xy = np.array([_smooth(p, fps, cfg) for p in raw])
     return CourtPaths(xy, np.isfinite(raw).all(-1) & np.isfinite(xy).all(-1), fps)
 

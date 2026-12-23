@@ -1,6 +1,8 @@
 """A made-up rally with known positions, seen by the simulated camera of test_court."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 
 import cv2
 import numpy as np
@@ -270,9 +272,8 @@ def test_joints_are_only_placed_for_the_followed_players():
     keypoints[0, 2, :, 2] = 0.5  # and the near one already has joints once
     tracks, model = PlayerTracks(keypoints, boxes), TwoSteps((0.0, 0.0))
     frames = [np.full((4, 4, 3), i, np.uint8) for i in range(7)]
-    passed = list(match.add_joints(frames, model, tracks, every=2))
-    assert [int(f[0, 0, 0]) for f in passed] == list(range(7))
-    assert model.asked == [2, 1, 1]
+    match.add_joints(frames, model, tracks, every=2)
+    assert sorted(model.asked) == [1, 1, 2]
     assert not match.no_joints(tracks).any()
     assert np.isnan(tracks.boxes[1, 1]).all() and tracks.keypoints[0, 2, 0, 2] == 0.5
 
@@ -370,8 +371,7 @@ def test_progress_covers_the_whole_work_and_a_second_run_is_quick(video):
     first = match.analyze_match(video, cfg, **args)
     assert shares == sorted(shares) and shares[-1] <= 1
     assert (
-        steps[:2] == ["Following the ball", "Finding the players"]
-        and steps[-1] == "Finding hits and bounces"
+        steps[0] == "Finding the ball and the players" and steps[-1] == "Finding hits and bounces"
     )
 
     assert match.is_quick(video, cfg)
@@ -396,7 +396,7 @@ def test_stopping_keeps_what_was_found(video):
     with pytest.raises(KeyboardInterrupt):
         match.analyze_match(video, cfg, map_video=False, progress=stop)
     match.analyze_match(video, cfg, map_video=False, step=steps.append)
-    assert steps[0] == "Finding the players"  # the ball isn't followed again
+    assert "Finding the ball and the players" not in steps  # only what comes after that
 
 
 def test_saved_events_come_back_the_same(tmp_path):
@@ -418,14 +418,68 @@ def test_saved_events_come_back_the_same(tmp_path):
         saved.path.unlink()
 
 
-def test_people_are_searched_less_often_between_rallies(monkeypatch):
+def test_boxes_are_guessed_between_two_searches():
+    d = frame([(0.0, -12.0), (0.0, 12.0)])
+    boxes = np.full((2, 12, 5), np.nan)
+    boxes[:, 0], boxes[:, 3], boxes[:, 11] = d.boxes, d.boxes + 30, d.boxes
+    tracks = PlayerTracks(np.full((2, 12, 17, 3), np.nan), boxes)
+    match.fill_boxes(tracks, np.arange(12) != 1, longest=6)
+    known = np.isfinite(tracks.boxes[..., 0])
+    assert np.flatnonzero(known[0]).tolist() == [0, 2, 3, 11]  # 1 isn't wanted; 4 to 10 is too long
+    np.testing.assert_allclose(tracks.boxes[:, 2, :4], d.boxes[:, :4] + 20)
+    assert (tracks.boxes[:, 2, 4] == 0).all() and match.no_joints(tracks)[:, 2].all()
+    # Without joints, nobody was really seen there.
+    seen = to_paths(tracks, COURT, 10.0, PositionConfig()).seen
+    assert not seen[:, 2].any()
+
+
+def test_joints_between_searches_are_only_placed_in_rallies(monkeypatch):
     ball = BallPath(np.zeros((900, 2)), np.ones(900, bool), 30.0)
-    play = np.arange(900) < 300
-    monkeypatch.setattr(match, "near_play", lambda *_: play)
-    search = match.search_at(ball, 3, DetectionConfig(), COURT)
-    assert len(search) == 300 and search[:100].all()
-    assert search[100:].mean() == pytest.approx(1 / 3, abs=0.01)
-    assert match.search_at(ball, 3, DetectionConfig(pause_fps=None), COURT).all()
+    monkeypatch.setattr(match, "near_play", lambda *_: np.arange(900) < 300)
+    play = match.in_play(ball, 3, 301, COURT)
+    assert len(play) == 301 and play[:100].all() and not play[100:].any()
+    assert match.in_play(None, 3, 301, COURT).all()
+    assert match.search_every(DetectionConfig(), 10.0) == 3
+    assert match.search_every(DetectionConfig(search_fps=None), 10.0) == 1
+
+
+def test_a_model_with_joints_searches_every_picture():
+    cfg = load_court_config(find_root() / "configs" / "court_yolo11.yaml")
+    assert cfg.detection.search_fps is None
+
+
+def test_two_steps_share_the_frames():
+    got = []
+    with ThreadPoolExecutor(1) as pool:
+        assert list(match.alongside(range(50), got.extend, pool)) == list(range(50))
+    assert got == list(range(50))
+
+
+@pytest.mark.parametrize("where", ["reading", "beside", "here"])
+def test_a_failure_stops_both_steps(where):
+    finished = []
+
+    def frames():
+        for i in range(1000):
+            if where == "reading" and i == 20:
+                raise ValueError
+            yield i
+
+    def beside(given):
+        for i in given:
+            if where == "beside" and i == 20:
+                raise ValueError
+        finished.append(True)
+
+    with (
+        pytest.raises(ValueError),
+        ThreadPoolExecutor(1) as pool,
+        closing(match.alongside(frames(), beside, pool)) as both,
+    ):
+        for i in both:
+            if where == "here" and i == 20:
+                raise ValueError
+    assert not finished  # it must not save half of the video as if that were all
 
 
 def test_pictures_that_are_not_searched_leave_the_others_in_place(video, monkeypatch):
@@ -440,6 +494,6 @@ def test_pictures_that_are_not_searched_leave_the_others_in_place(video, monkeyp
     )
     m = match.analyze_match(video, cfg, map_video=False)
     T = m.paths.xy.shape[1]
-    assert len(asked) == -(-T // 3)
-    assert np.flatnonzero(m.paths.seen[1])[1:4].tolist() == [6, 9, 12]
-    assert np.isfinite(m.paths.xy[1, 1 : 3 * len(asked) - 2]).all()  # filled in between
+    assert (T, len(asked)) == (20, 8)  # every third, and the last one
+    assert np.flatnonzero(m.paths.seen[1]).tolist() == [3, 6, 9, 12, 15, 18, 19]
+    assert np.isfinite(m.paths.xy[1, 1:]).all()  # filled in between

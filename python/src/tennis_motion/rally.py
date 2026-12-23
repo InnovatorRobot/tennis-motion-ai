@@ -87,12 +87,13 @@ def _reach(tracks: PlayerTracks, k: int, xy: np.ndarray) -> tuple[float, float]:
 def _knot(s: np.ndarray, xy: np.ndarray) -> tuple[float, np.ndarray]:
     """The exact moment and place of a turn near 0. It is usually between two frames."""
     step = np.median(np.diff(s))
-    best = (np.inf, 0.0, xy[0])
-    for k in np.linspace(-1.5 * step, 1.5 * step, 31):
-        m = np.stack([np.ones_like(s), s - k, (s - k) ** 2, np.maximum(s - k, 0)], 1)
-        f = np.linalg.lstsq(m, xy, rcond=None)[0]
-        best = min(best, (float(((xy - m @ f) ** 2).sum()), float(k), f[0]), key=lambda x: x[0])
-    return best[1], best[2]
+    k = np.linspace(-1.5 * step, 1.5 * step, 31)
+    s = s - k[:, None]
+    # All 31 least-squares fits at once. The curve's value at the knot is its first number.
+    q, r = np.linalg.qr(np.stack([np.ones_like(s), s, s**2, np.maximum(s, 0)], -1))
+    along = np.swapaxes(q, 1, 2) @ xy
+    i = int(((xy - q @ along) ** 2).sum((1, 2)).argmin())
+    return float(k[i]), np.linalg.solve(r[i], along[i])[0]
 
 
 def find_turns(

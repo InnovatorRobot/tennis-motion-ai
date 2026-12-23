@@ -71,6 +71,15 @@ def test_the_biggest_person_is_followed(monkeypatch):
     assert pose.detect(frames(1))[0].keypoints[0, 0, 0] == pytest.approx(HIPS[0], abs=0.5)
 
 
+@pytest.mark.parametrize(("fits", "reads"), [(mp.FITS, 1), (-1, 2)])
+def test_a_rough_place_is_read_twice_only_when_it_was_off(monkeypatch, fits, reads):
+    monkeypatch.setattr(mp, "FITS", fits)
+    pose, calls = model(monkeypatch, [True] * 2)
+    joints = pose.around(frames(1)[0], HIPS, EDGE)
+    np.testing.assert_allclose(joints[:, :2], np.tile(HIPS, (17, 1)), atol=0.5)
+    assert calls["read"] == reads
+
+
 def test_the_crop_turns_the_body_upright():
     for up in ([0, -100], [100, 0], [-60, -80]):
         m = mp.crop_matrix(HIPS, HIPS + up)

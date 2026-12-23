@@ -62,10 +62,24 @@ part of such a video.
   the joints of those two. Someone at the bottom
   edge of the picture gets joints earlier, because the box doesn't show the feet. Ankles give the position, wrists
   and shoulders the shots.
-- **Ball first:** `near_play` tells from the ball's path when it goes up and down the court. Elsewhere, people are searched
-  3 times per second instead of 10 (`pause_fps`), and no hits are looked for. On real clips, 3 per second gave positions
-  0.03 to 0.09 m from those with 10 (middle values), but missed a third of the hits. When the ball is hardly ever
-  found, every part is searched fully.
+- **Few full searches:** finding people takes most of the time, so the whole court is only searched 3 times per second
+  (`search_fps`). In between, only the joints of the two players are placed, in boxes guessed from the searches before
+  and after, and only while `near_play` says that the ball goes up and down the court. On six clips this found the same
+  hits and bounces as 10 searches per second, with positions typically 0.01 to 0.04 m apart. With 2 per second, one
+  forehand became a serve. A guessed box without joints doesn't count as a sighting.
+- **One reading:** the ball and the people are searched at the same time (`alongside`), so that the video is read twice
+  and not three times. What fails on one side stops the other.
+- **Joints:** MediaPipe looks a second time with a better crop only if the first crop was off (`FITS`).
+
+  | Time as a multiple of the video, on 4 cores at 2.8 GHz | Before | Now |
+  |---|---|---|
+  | Rally, 1080p at 30 pictures per second | 3.2 | 1.7 |
+  | Rally, 1080p at 60 | 3.5 | 1.7 |
+  | Half of it a pause, 1080p at 60 | 2.1 | 1.2 |
+  | Rally, 4K at 60 | | 3.2 |
+
+  The clips are 5 to 24 seconds long, and times vary by about 15% between runs. The app also makes a copy for the
+  browser, which adds 0.8 in 1080p and 1.2 in 4K. A graphics chip wasn't tried.
 - **Saved steps:** `Steps` in `match.py` keeps people, tracks, ball spots, the ball's path and events beside the video. Each
   key covers the settings, the steps before it and, from the tracker on, the source code. If you change the code
   of a pose model or ball detector, delete `*.court.npz` and `*.court.ball.npz`. A change of ends needs none of
