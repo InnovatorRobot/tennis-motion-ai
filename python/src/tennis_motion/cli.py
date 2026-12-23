@@ -169,6 +169,9 @@ def court(
         Path | None, typer.Option("--config", "-c", help="Default: configs/court.yaml")
     ] = None,
     set_: Set = None,
+    left_handed: Annotated[
+        list[int] | None, typer.Option(help="Player who plays with the left hand: 1 or 2")
+    ] = None,
     map_video: Annotated[bool, typer.Option(help="Write the video with the court map")] = True,
 ) -> None:
     """Follow both players of a singles match and the ball, and map where the players move."""
@@ -178,7 +181,13 @@ def court(
     from .match import analyze_match
 
     cfg = load_court_config(config or find_root() / "configs" / "court.yaml", set_)
-    m = analyze_match(video, cfg, calibration, change_ends or [], map_video)
+    hands = tuple("left" if p in (left_handed or []) else "right" for p in (1, 2))
+    m = analyze_match(video, cfg, calibration, change_ends or [], map_video, hands)
+    if m.moved:
+        print(
+            f"Warning: the camera moved after {m.moved['seconds']:.0f} s. Positions after that can "
+            f"be {m.moved['metres']:.1f} m off. Cut the video there and calibrate the second part."
+        )
     for s in m.stats:
         print(f"{s.player}: position known {s.known:.0%} of the time")
         if s.known:
@@ -186,6 +195,8 @@ def court(
             print("  " + ", ".join(f"{k} {v:.0%}" for k, v in s.zones.items()))
     if m.ball:
         print(f"Ball: found in {np.isfinite(m.ball.xy[:, 0]).mean():.0%} of the pictures")
+        rallies = len({s.rally for s in m.shots})
+        print(f"Shots: {len(m.shots)} in {rallies} rallies, {len(m.bounces)} bounces")
     for f in m.files:
         print(f"Wrote {f}")
 

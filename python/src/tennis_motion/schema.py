@@ -119,3 +119,13 @@ class BallPath:
     xy: np.ndarray  # frames x (x, y) in pixels, NaN where unknown
     seen: np.ndarray  # frames; False where the position is unknown or fills a short gap
     fps: float
+
+
+@dataclass(frozen=True)
+class BallEvent:
+    """A moment at which the ball changed direction."""
+
+    kind: str  # "hit" or "bounce"
+    seconds: float
+    end: int  # hits: 0 for the player at the near end, 1 for the far end; bounces: -1
+    xy: np.ndarray  # (2,) pixels, where the ball was

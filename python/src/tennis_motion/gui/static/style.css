@@ -136,3 +136,10 @@ details form { margin-top: 12px; }
   .stats th, .stats td { padding: 8px 10px; }
 }
 .hint { margin: 0; padding: 10px 12px; border-left: 4px solid #d99a00; background: #fff6dc; color: #3d2f00; border-radius: 4px; }
+.moved { margin-bottom: 16px; max-width: none; }
+.link { border: 0; background: none; padding: 0 8px; margin-left: -8px; min-height: 36px; text-decoration: underline; text-underline-offset: 3px; }
+.tall { max-height: 420px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+.shots { border: 0; }
+.shots td { font-size: 16px; padding-top: 4px; padding-bottom: 4px; }
+.shots thead th { position: sticky; top: 0; background: var(--card); }
+.shots tbody th { font-weight: 650; background: #f7f9f6; }

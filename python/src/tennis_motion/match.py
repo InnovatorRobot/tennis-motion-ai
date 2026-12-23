@@ -6,9 +6,10 @@ import csv
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, fields
 from itertools import islice
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -19,7 +20,9 @@ from .court import HALF_DOUBLES, HALF_LENGTH, Calibration, CourtError
 from .court_map import heatmap, write_map_video
 from .movement import Movement, summarize, to_paths
 from .pose import POSE_MODELS, PoseModel
+from .rally import Bounce, Shot, find_events, find_shots
 from .schema import BallPath, CourtPaths, Detections, PlayerTracks
+from .steady import Watch, moves
 from .tracking import COURT_TRACKERS
 from .video import read_frames, video_info
 from .viewpoint import Viewpoint, viewpoint
@@ -35,6 +38,9 @@ class Match:
     ball: BallPath | None
     camera: Viewpoint | None
     files: list[Path]
+    shots: list[Shot] = field(default_factory=list)
+    bounces: list[Bounce] = field(default_factory=list)
+    moved: dict[str, float] | None = None  # when the camera first moved, and what it does
 
 
 def zoom_areas(c: Calibration, cfg: DetectionConfig) -> list[Box]:
@@ -124,17 +130,20 @@ def _key(video: Path, *settings: object) -> str:
 
 def _people(
     video: Path, cfg: CourtConfig, c: Calibration, every: int, progress: Progress | None
-) -> list[Detections]:
-    """Detections, cached beside the video, because finding people is by far the slowest part."""
-    key = _key(video, cfg.pose.model_dump(), zoom_areas(c, cfg.detection), every)
+) -> tuple[list[Detections], dict[str, float] | None]:
+    """Detections, and whether the camera moved.
+
+    Cached beside the video, because finding people is by far the slowest part.
+    """
+    key = _key(video, cfg.pose.model_dump(), zoom_areas(c, cfg.detection), every, "moves")
     cache = video.with_suffix(".court.npz")
     if cache.exists():
         with np.load(cache) as d:
             if str(d["key"]) == key:
                 at = np.cumsum(d["count"])[:-1]
                 pairs = zip(np.split(d["boxes"], at), np.split(d["keypoints"], at), strict=True)
-                return [Detections(b, k) for b, k in pairs]
-    frames = read_frames(video, progress)
+                return [Detections(b, k) for b, k in pairs], moves(d["shift"], d["metres"])
+    frames = Watch(read_frames(video, progress), video_info(video).fps, c)
     model = POSE_MODELS.build(cfg.pose)
     found = detect_people(islice(frames, 0, None, every), model, c, cfg.detection)
     if not found:
@@ -145,8 +154,10 @@ def _people(
         count=[len(d.boxes) for d in found],
         boxes=np.concatenate([d.boxes for d in found]),
         keypoints=np.concatenate([d.keypoints for d in found]),
+        shift=frames.shift,
+        metres=frames.metres,
     )
-    return found
+    return found, moves(np.array(frames.shift), np.array(frames.metres))
 
 
 def _ball(video: Path, spec: ComponentSpec, fps: float, progress: Progress | None) -> BallPath:
@@ -180,6 +191,7 @@ def analyze_match(
     calibration: Path | None = None,
     change_ends: list[float] | None = None,
     map_video: bool = True,
+    hands: tuple[str, str] = ("right", "right"),
     progress: Progress | None = None,
 ) -> Match:
     """Results are written beside the video, as <video>.court.*
@@ -200,12 +212,12 @@ def analyze_match(
     every = max(1, round(video_fps / cfg.detection.fps))
     fps = video_fps / every
     people_end = 0.9 if cfg.ball else 1.0
-    tracks = COURT_TRACKERS.build(cfg.tracker).track(
-        _people(video, cfg, c, every, _part(progress, 0, people_end)), c, fps
-    )
-    tracks = swap_ends(tracks, fps, change_ends or [])
+    people, moved = _people(video, cfg, c, every, _part(progress, 0, people_end))
+    by_end = COURT_TRACKERS.build(cfg.tracker).track(people, c, fps)
+    tracks = swap_ends(by_end, fps, change_ends or [])
     paths = to_paths(tracks, c, fps, cfg.positions)
     stats = summarize(paths, cfg.movement)
+    shots, bounces = [], []
     ball = _ball(video, cfg.ball, video_fps, _part(progress, people_end, 1)) if cfg.ball else None
 
     out = {k: video.with_suffix(f".court.{k}") for k in ("csv", "stats.json", "heatmap.png", "mp4")}
@@ -217,11 +229,16 @@ def analyze_match(
     if ball:
         out["ball.csv"] = video.with_suffix(".court.ball.csv")
         write_ball(ball, out["ball.csv"])
+        events = find_events(ball, by_end, fps, c, cfg.rallies)
+        shots, bounces = find_shots(events, by_end, paths, c, cfg.rallies, hands, change_ends)
+        for name, rows, kind in (("shots", shots, Shot), ("bounces", bounces, Bounce)):
+            out[f"{name}.csv"] = video.with_suffix(f".court.{name}.csv")
+            write_rows(rows, kind, out[f"{name}.csv"])
     if map_video:
         write_map_video(video, tracks, paths, out["mp4"], every, ball)
     else:
         del out["mp4"]
-    return Match(paths, stats, ball, camera, list(out.values()))
+    return Match(paths, stats, ball, camera, list(out.values()), shots, bounces, moved)
 
 
 def swap_ends(tracks: PlayerTracks, fps: float, times: list[float]) -> PlayerTracks:
@@ -245,6 +262,22 @@ def write_positions(paths: CourtPaths, camera: Viewpoint | None, dst: Path) -> N
                 cells = [f"{x:.2f}", f"{y:.2f}"] if known else ["", ""]
                 error = f"{camera.error([x, y]):.2f}" if known and camera else ""
                 w.writerow([f"{t / paths.fps:.3f}", i + 1, *cells, status, error])
+
+
+def write_rows(rows: list[Any], kind: type, dst: Path) -> None:
+    """Shots or bounces. Players and rallies count from 1, as in the other files."""
+    names = [f.name for f in fields(kind)]
+    with dst.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(names)
+        for r in rows:
+            cells = []
+            for n in names:
+                v = getattr(r, n)
+                if n in ("player", "rally", "shot") and v is not None:
+                    v += 1
+                cells.append("" if v is None else f"{v:.3f}" if isinstance(v, float) else v)
+            w.writerow(cells)
 
 
 def write_ball(ball: BallPath, dst: Path) -> None:

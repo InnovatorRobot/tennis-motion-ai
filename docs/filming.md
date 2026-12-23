@@ -29,8 +29,8 @@ the height and warns when the camera is too low or misses part of the near side.
 | Enhanced Stabilization | Off | It shifts the picture, so the court marks stop fitting |
 | HDR | Either | Both work |
 
-Don't zoom or touch the phone while it records. Mark the court again if it moved. A fence that shakes in the
-wind disturbs the ball tracking too.
+Don't zoom or touch the phone while it records. The app warns you when it moved. A fence that
+shakes in the wind disturbs the ball tracking too.
 
 Import the original file, not one that was sent through a messaging app, because those make it smaller.
 

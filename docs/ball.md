@@ -39,6 +39,7 @@ Most mistakes are around a hit, where the player or the racket hides the ball.
 
 - **The camera must stand still.** In the clip where the TV camera turned, the ball was lost during the turn.
 - **No place on the court.** One camera can't tell how high a ball is. Only at a bounce is the height known.
+  See [shots.md](shots.md).
 - **A nearly still ball is missed**, for example after a very soft touch.
 - **One ball at a time.** A ball that rolls or is thrown between points can be followed as well.
 - **Not tested on amateur video**, at night, or with a camera lower than on television.

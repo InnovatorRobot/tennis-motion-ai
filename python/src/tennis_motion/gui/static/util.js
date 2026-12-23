@@ -4,7 +4,7 @@ export function h(tag, props = {}, ...children) {
     if (k.startsWith("on") || (k in el && typeof v !== "string")) el[k] = v;
     else if (v !== undefined && v !== null) el.setAttribute(k, v);
   }
-  el.append(...children.flat().filter(c => c !== null && c !== undefined));
+  el.append(...children.flat(2).filter(c => c !== null && c !== undefined && c !== false));
   return el;
 }
 

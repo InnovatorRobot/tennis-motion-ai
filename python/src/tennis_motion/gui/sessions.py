@@ -62,7 +62,7 @@ class Session(Item):
 
     def clear_results(self) -> None:
         super().clear_results()
-        for name in ("csv", "stats.json", "heatmap.png", "ball.csv"):
+        for name in ("csv", "stats.json", "heatmap.png", "ball.csv", "shots.csv", "bounces.csv"):
             (self.folder / f"video.court.{name}").unlink(missing_ok=True)
 
 
@@ -78,6 +78,7 @@ def analyze_session(session: Session, job: Job) -> None:
         cfg,
         change_ends=session.info.change_ends,
         map_video=False,
+        hands=tuple(p.hand for p in session.info.players),
         progress=progress,
     )
     progress(1.0)  # last chance to cancel
@@ -107,6 +108,9 @@ def as_json(m: Match, size: tuple[int, int]) -> dict[str, Any]:
         "fps": m.paths.fps,
         "players": players,
         "ball": ball_json(m.ball, size),
+        "shots": [asdict(s) for s in m.shots],
+        "bounces": [asdict(b) for b in m.bounces],
+        "moved": m.moved,
         # The page draws how far off a position can be, in the direction of the camera.
         "camera": asdict(m.camera) if m.camera else None,
         "foot_error": FOOT_ERROR,

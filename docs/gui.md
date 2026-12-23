@@ -16,11 +16,12 @@ Sessions            New session           Mark the court             Analysing
                      Dashboard                                               v
                      +--------------------------+-------------+
                      | video                    | map from    |
-                     | play, speed              | above, live |
-                     | one timeline per player  | or heatmap  |
+                     | play, speed              | above: live |
+                     | one timeline per player  | heat, shots |
                      | "Players changed ends"   | who to show |
                      +--------------------------+-------------+
                      | distance, speed, zones   |
+                     | shots, rally by rally    |
                      +--------------------------+
 ```
 
@@ -29,6 +30,8 @@ The ball is drawn on the video with its path in the last half second, and can be
 Unknown data is always visible: a timeline is empty where a player was lost and pale where the position is
 an estimate, and the map says so. The ball isn't drawn while it is unknown.
 With a low camera, a pale oval around each player shows how far off the position can be.
+
+Marks on a timeline are shots. Click a time in the list of shots to see it. The app warns when the camera moved.
 
 ## Swing screens
 
@@ -70,7 +73,7 @@ as the analysis, which keeps the map in sync.
 
 ## Not there yet
 
-- Shots, bounces and a filter by stroke. They build on the ball's path.
+- A filter by stroke on the shot map.
 - Swings taken from a match video by themselves. For now, cut out one swing and import it.
 - Measurements for backhands and serves.
 - The exported files say "Player 1" and "Player 2" instead of the names.

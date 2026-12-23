@@ -37,7 +37,8 @@ export async function dashboardView(session, { reload, recalibrate }) {
   const [court, R] = await Promise.all([api("GET", "/court"), api("GET", path + "/results")]);
   const length = R.players[0].xy.length / R.fps;
   const heat = R.players.map((p, i) => heatPicture(p, COLORS[i]));
-  let show = [true, true], showBall = Boolean(R.ball), rough = R.players.some(p => p.stats.error > .4), mode = "live", frame, last = "";
+  const rough = R.players.some(p => p.stats.error > .4);
+  let show = [true, true], showBall = Boolean(R.ball), mode = "live", frame, last = "";
 
   const video = h("video", { src: `/api${path}/preview.mp4`, playsInline: true, muted: true, preload: "auto" });
   const over = h("canvas", { "aria-hidden": "true" });
@@ -92,14 +93,30 @@ export async function dashboardView(session, { reload, recalibrate }) {
     c.strokeStyle = "#2b5a49"; c.lineWidth = 5; // keeps the name readable on top of a line
     c.strokeText(...text); c.fillText(...text);
   }
+  /** Bounces that belong to a shot of the chosen players. */
+  const landings = who => R.bounces.filter(b => b.shot !== null && who[R.shots[b.shot].player]);
+  function drawBounce(c, at, s, b, now) {
+    const [x, y] = at([b.x, b.y]), color = COLORS[R.shots[b.shot].player], r = Math.max(4.5, s * .28);
+    if (b.call === "unclear") {
+      c.beginPath(); c.arc(x, y, Math.max(r + 3, b.error * s), 0, 7); c.fillStyle = "#ffffff70"; c.fill();
+    }
+    c.beginPath(); c.arc(x, y, r, 0, 7); c.lineWidth = 2;
+    if (b.call === "out") { c.strokeStyle = color; c.stroke(); }
+    else { c.fillStyle = color; c.fill(); c.strokeStyle = "#fff"; c.stroke(); }
+    if (now) { c.beginPath(); c.arc(x, y, r + 6, 0, 7); c.strokeStyle = "#fff"; c.stroke(); }
+  }
   function drawMap(t) {
     const [c, w, height] = sharp(map, HALF_H / HALF_W);
     if (mode === "heat") heat.forEach((p, i) => { if (show[i]) c.drawImage(p, 0, 0, w, height); });
     const [at, s] = drawCourt(c, w, court.lines);
+    if (mode === "shots") for (const b of landings(show)) drawBounce(c, at, s, b, Math.abs(b.seconds - t) < .4);
     if (mode === "live") R.players.forEach((p, i) => { if (show[i]) drawPlayer(c, w, at, s, p, i, t); });
     const lost = names.filter((_, i) => show[i] && !positionAt(R.players[i], R.fps, t));
     where.textContent = mode === "heat" ? "Brighter means more time there, over the whole video."
-      : lost.length ? `Position unknown now: ${lost.join(" and ")}` : "A ring instead of a dot means an estimated position." + (rough ? " The pale oval shows how far off it can be." : "");
+      : mode === "shots" ? landings(show).length ? "Where shots landed, in the colour of who hit them. Filled is in, a ring is out, and a pale area means that it's too close to tell. This isn't a line call."
+        : "No bounces were found."
+      : lost.length ? `Position unknown now: ${lost.join(" and ")}`
+      : "A ring instead of a dot means an estimated position." + (rough ? " The pale oval shows how far off it can be." : "");
   }
 
   /** The ball on the video, with its path in the last half second. Nothing is drawn while it is unknown. */
@@ -137,6 +154,11 @@ export async function dashboardView(session, { reload, recalibrate }) {
       }
       c.globalAlpha = 1;
     });
+    for (const s of R.shots) { // a line for every shot
+      c.globalAlpha = show[s.player] ? 1 : .25;
+      c.fillStyle = "#1b2420"; c.fillRect(s.seconds / length * w - 1, s.player * 22 + 8, 2, 8);
+    }
+    c.globalAlpha = 1;
     c.fillStyle = "#1b2420"; c.font = "12px system-ui";
     for (const s of session.change_ends) {
       const x = s / length * w;
@@ -170,6 +192,8 @@ export async function dashboardView(session, { reload, recalibrate }) {
   const kmh = v => (v * 3.6).toFixed(1) + " km/h", share = v => Math.round(v * 100) + "%";
   const line = (title, f) => h("tr", {}, h("th", { scope: "row" }, title),
     R.players.map(p => h("td", { class: "num" }, p.stats.known ? f(p.stats) : "Unknown")));
+  const counts = (i, f) => String(R.shots.filter(s => s.player === i && f(s)).length);
+  const shotLine = (title, f) => h("tr", {}, h("th", { scope: "row" }, title), R.players.map((_, i) => h("td", { class: "num" }, counts(i, f))));
   const stats = h("table", { class: "stats" },
     h("thead", {}, h("tr", {}, h("td"), names.map((n, i) => h("th", { scope: "col" }, h("span", { class: `key p${i}` }), n)))),
     h("tbody", {},
@@ -178,14 +202,35 @@ export async function dashboardView(session, { reload, recalibrate }) {
       line("Average speed", s => kmh(s.average_speed)),
       Object.keys(R.players[0].stats.zones).map(z => line("Time: " + z, s => share(s.zones[z]))),
       line("Position known", s => share(s.known)),
+      R.shots.length > 0 && [shotLine("Shots found", () => true), shotLine("Forehands", s => s.stroke === "forehand"), shotLine("Backhands", s => s.stroke === "backhand")],
       R.camera && line("Position can be off by", s => s.error.toFixed(1) + " m")));
 
+  const word = s => s[0].toUpperCase() + s.slice(1);
+  const landed = Object.fromEntries(R.bounces.filter(b => b.shot !== null).map(b => [b.shot, b]));
+  const shotRow = (s, i) => h("tr", {},
+    h("td", {}, h("button", { class: "link num", "aria-label": `Go to the shot at ${clock(s.seconds)}`, onclick: () => seek(s.seconds - 1) }, clock(s.seconds))),
+    h("td", {}, h("span", { class: `key p${s.player}` }), names[s.player]),
+    h("td", {}, word(s.stroke)),
+    h("td", {}, landed[i] ? { in: "In", out: "Out", unclear: "Too close to tell" }[landed[i].call] : "Not seen"));
+  const rallies = [...new Set(R.shots.map(s => s.rally))];
+  const shotList = R.shots.length ? h("div", { class: "numbers" },
+    h("h2", {}, "Shots"),
+    h("div", { class: "scroll tall", tabIndex: 0, role: "region", "aria-label": "Shots" }, h("table", { class: "stats shots" },
+      h("thead", {}, h("tr", {}, ["Time", "Player", "Stroke", "Landed"].map(t => h("th", { scope: "col" }, t)))),
+      rallies.map(r => { // one body per rally
+        const mine = R.shots.map((s, i) => [s, i]).filter(([s]) => s.rally === r);
+        return h("tbody", {}, h("tr", {}, h("th", { colSpan: 4, scope: "rowgroup" }, `Rally ${r + 1}: ${mine.length} ${mine.length === 1 ? "shot" : "shots"}`)),
+          mine.map(([s, i]) => shotRow(s, i)));
+      }))),
+    h("p", { class: "small soft" }, "Shots, strokes and landings are found automatically, so some can be missing or wrong.")) : null;
   const file = (n, text) => h("a", { class: "button", href: `/api${path}/files/${n}`, download: "" }, text);
   return {
     el: h("div", {},
       h("div", { class: "top" }, h("h1", {}, session.name), h("div", { class: "row" },
-        file("positions.csv", "Export positions"), R.ball && file("ball.csv", "Export ball"), file("stats.json", "Export statistics"), file("heatmap.png", "Export heatmap"),
+        file("positions.csv", "Export positions"), R.ball && file("ball.csv", "Export ball"), R.ball && file("shots.csv", "Export shots"), R.ball && file("bounces.csv", "Export bounces"), file("stats.json", "Export statistics"), file("heatmap.png", "Export heatmap"),
         h("button", { onclick: recalibrate }, "Mark court again"))),
+      R.moved && h("p", { class: "hint moved" }, `The camera moved after ${clock(R.moved.seconds)}, so positions after that can be about ${R.moved.metres.toFixed(1)} m off. `
+        + "Cut the video there, import the second part as a new match, and mark its court."),
       h("div", { class: "dash" },
         h("div", {}, film,
           h("div", { class: "play" },
@@ -195,11 +240,12 @@ export async function dashboardView(session, { reload, recalibrate }) {
                 h("input", { type: "checkbox", checked: true, onchange: e => { showBall = e.target.checked; update(true); } }), "Show ball")),
             lanes, ends)),
         h("div", { class: "side" }, map, where,
-          choice("Map", [["Live", "live"], ["Heatmap", "heat"]], "live", v => { mode = v; update(true); }),
+          choice("Map", [["Live", "live"], ["Heatmap", "heat"], ...(R.ball ? [["Shots", "shots"]] : [])], "live", v => { mode = v; update(true); }),
           choice("Players", [["Both", 2], ...names.map((n, i) => [n, i])], 2, v => { show = [v !== 1, v !== 0]; update(true); })),
         h("div", { class: "numbers" }, stats,
           h("p", { class: "small soft" }, "Distance and speed only count the time when the position is known.",
-            R.ball && ` The ball was found in ${share(R.ball.found)} of the pictures, and isn't drawn in the others.`)))),
+            R.ball && ` The ball was found in ${share(R.ball.found)} of the pictures, and isn't drawn in the others.`)),
+        shotList)),
     ready: () => { addEventListener("keydown", keys); loop(); },
     leave: () => {
       cancelAnimationFrame(frame);

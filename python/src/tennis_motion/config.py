@@ -84,6 +84,11 @@ class MovementConfig(Strict):
     speed_window: float = 0.5  # top speed is held for this long
 
 
+class RallyConfig(Strict):
+    reach: float = 0.45  # from hand to ball at a hit, in heights of the player
+    pause: float = 3.0  # seconds without a hit or bounce that end a rally
+
+
 class CourtConfig(Strict):
     """How to analyse a court video. See configs/court.yaml."""
 
@@ -93,6 +98,7 @@ class CourtConfig(Strict):
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     positions: PositionConfig = Field(default_factory=PositionConfig)
     movement: MovementConfig = Field(default_factory=MovementConfig)
+    rallies: RallyConfig = Field(default_factory=RallyConfig)
 
 
 def find_root() -> Path:

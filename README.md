@@ -54,7 +54,7 @@ uv run tmotion gui
 ```
 
 - **Matches**: import a match video, mark the court, start the analysis and review it: the video in sync with
-  the ball, a map from above, heatmaps, distance and speed.
+  the ball, a map from above, heatmaps, a shot map, a list of shots, distance and speed.
 - **Swings**: import a short video of one stroke and see the skeleton, key moments, measurements and tips.
   Compare two swings side by side, and follow each measurement from day to day.
 
@@ -65,14 +65,14 @@ The earlier app for one swing at a time is still there as `uv run tmotion app`. 
 ## Map a match from the command line
 
 Use a fixed, raised camera that sees the whole court. [docs/filming.md](docs/filming.md) explains where to put an
-iPhone. This follows both players of a singles
-match and the ball.
+iPhone. This follows both players of a singles match and the ball, and finds shots and bounces.
 
 ```bash
 uv run tmotion calibrate match.mp4                              # writes a page for marking the court
 uv run tmotion calibrate match.mp4 --points court-points.json   # writes match.court.json
 uv run tmotion court match.mp4                                  # positions, statistics and map
 uv run tmotion court match.mp4 --change-ends 312 --change-ends 840   # seconds when they swapped ends
+uv run tmotion court match.mp4 --left-handed 2                  # for forehand and backhand
 ```
 
 `tmotion court` writes these beside the video:
@@ -84,6 +84,8 @@ uv run tmotion court match.mp4 --change-ends 312 --change-ends 840   # seconds w
 | `match.court.stats.json` | Distance, speed and court zones |
 | `match.court.csv` | Every position in metres, marked as seen, filled in or unknown |
 | `match.court.ball.csv` | The ball in every picture, in pixels, marked in the same way |
+| `match.court.shots.csv` | Every shot: time, player, stroke and position |
+| `match.court.bounces.csv` | Every bounce: place in metres, possible error, and in, out or unclear |
 
 Mark at least 4 court points, and preferably 8 or more, so that the calibration can measure its own
 error and correct a curved lens. Calibrate again if the camera moves or zooms.
@@ -127,7 +129,7 @@ drops to 78.5%, so the app asks for it.
 | `cpp/` | Plan for the C++ version |
 | `shared/` | The contract that both versions follow, with test cases |
 | `configs/` | One file per experiment |
-| `docs/` | [Architecture](docs/architecture.md), [ball tracking](docs/ball.md), [how to film](docs/filming.md) and [how to extend it](docs/extending.md) |
+| `docs/` | [Architecture](docs/architecture.md), [ball tracking](docs/ball.md), [shots and bounces](docs/shots.md), [how to film](docs/filming.md) and [how to extend it](docs/extending.md) |
 | `data/`, `runs/`, `artifacts/` | Local only, never committed |
 
 ## Licences

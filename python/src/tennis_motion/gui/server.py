@@ -35,6 +35,8 @@ DOWNLOADS = {
     "ball.csv": "video.court.ball.csv",
     "stats.json": "video.court.stats.json",
     "heatmap.png": "video.court.heatmap.png",
+    "shots.csv": "video.court.shots.csv",
+    "bounces.csv": "video.court.bounces.csv",
 }
 
 
