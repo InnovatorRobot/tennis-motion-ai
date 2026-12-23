@@ -34,7 +34,7 @@ function tooltip(box) {
 /** Redraw when the box gets a size or changes it. */
 const watch = (box, draw) => {
   let width = 0;
-  new ResizeObserver(() => { if (box.clientWidth !== width) { width = box.clientWidth; draw(width); } }).observe(box);
+  new ResizeObserver(() => { if (box.clientWidth && box.clientWidth !== width) { width = box.clientWidth; draw(width); } }).observe(box);
 };
 
 /**

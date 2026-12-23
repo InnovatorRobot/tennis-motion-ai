@@ -191,7 +191,7 @@ export async function swingView(s, reload) {
     : !model.about ? modelNote(model)
     : s.tips.length ? h("div", { class: "side" }, h("h2", {}, "What to work on"), h("ul", { class: "tips" }, s.tips.map(t => h("li", {}, h("b", {}, labels[t.key]), h("br"), t.tip))),
         h("p", { class: "small soft" }, "The wording of these tips is a draft that no coach has checked, and one swing can be a poor example. Look for what comes back in several swings."))
-    : h("p", {}, "Nothing stands out from the expert swings.");
+    : h("p", {}, "No tips for this swing. The table below compares each measurement with the experts.");
 
   return {
     el: h("div", { class: "side" },
