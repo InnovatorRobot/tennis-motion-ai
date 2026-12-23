@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -70,6 +72,27 @@ def read_frames(
     A frame is given again when the next one comes late, and left out when two come at once.
     `progress` gets the share that was read. It may raise an exception to stop.
     """
+    return ahead(_read(path, progress))
+
+
+def ahead(frames: Iterable[np.ndarray], most: int = 4) -> Iterator[np.ndarray]:
+    """The same frames, but the next ones are read while the caller works on this one."""
+    frames, end = iter(frames), object()
+    pool = ThreadPoolExecutor(1, "read")
+    waiting: deque = deque()
+    try:
+        while True:
+            while len(waiting) < most:
+                waiting.append(pool.submit(next, frames, end))
+            f = waiting.popleft().result()
+            if f is end:
+                return
+            yield f
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
+def _read(path: Path, progress: Callable[[float], None] | None) -> Iterator[np.ndarray]:
     cap = cv2.VideoCapture(str(path))
     total, done, given = cap.get(cv2.CAP_PROP_FRAME_COUNT), 0, 0
     fps = video_info(path).fps if cap.isOpened() else 0.0
@@ -180,6 +203,7 @@ def write_preview(
                 size = (round(f.shape[1] * k / 2) * 2, round(f.shape[0] * k / 2) * 2)
                 # A key frame every second and the index first, so that seeking is quick.
                 options = ["-g", str(max(1, round(fps))), "-movflags", "+faststart"]
+                options += ["-preset", "veryfast"]  # half the time, and the same size and quality
                 out = imageio_ffmpeg.write_frames(
                     str(dst), size, fps=fps, pix_fmt_in="bgr24", macro_block_size=2, quality=6,
                     output_params=options,

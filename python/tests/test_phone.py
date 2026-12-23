@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 from tennis_motion.calibrate import calibrate
 from tennis_motion.cli import app
 from tennis_motion.schema import CourtPaths
-from tennis_motion.video import read_frames, video_info, write_preview
+from tennis_motion.video import ahead, read_frames, video_info, write_preview
 from tennis_motion.viewpoint import Viewpoint, advice, near_view, viewpoint
 
 WIDE = {"f": 805.0, "k1": -0.02}  # like the 0.5x lens of an iPhone
@@ -166,3 +166,18 @@ def test_command_warns_and_positions_get_an_error(tmp_path):
             assert errors[2] == ""
         else:
             assert errors == [""] * 4
+
+
+def test_reading_ahead_keeps_the_order_and_passes_errors_on():
+    def frames():
+        yield from range(10)
+        raise ValueError("Stop.")
+
+    got = []
+    with pytest.raises(ValueError, match="Stop"):
+        for f in ahead(frames()):
+            got.append(f)
+    assert got == list(range(10))
+    some = ahead(iter(range(100)))
+    assert next(some) == 0
+    some.close()  # doesn't wait for the rest

@@ -71,6 +71,8 @@ class ExperimentConfig(Strict):
 
 class DetectionConfig(Strict):
     fps: float = 10.0  # pictures analysed per second of video; enough for running players
+    # The same between rallies, when the ball isn't flying. None searches every part equally.
+    pause_fps: float | None = 3.0
     # These two belong to the model that finds people. The defaults fit YOLOX-tiny.
     player_pixels: float = 50.0  # smallest player height in the model's input
     model_size: int = 416  # the width and height of the model's input

@@ -129,6 +129,13 @@ def test_a_player_who_is_hidden_is_not_replaced_by_a_bystander():
     assert np.nanmax(off(paths, truth)) < 1.5
 
 
+def test_someone_alone_on_the_court_is_followed():
+    for places in ([(0.0, 12.0)], [(0.0, -12.0)], [(60.0, 12.0)]):
+        _, paths = follow([frame(places)] * 40)
+        known = np.isfinite(paths.xy[..., 0]).mean(1) > 0.5
+        assert known.tolist() == [places == [(0.0, -12.0)], places == [(0.0, 12.0)]]
+
+
 def test_short_gaps_are_filled_and_marked():
     truth = rally(6)
     frames = detections(truth, noise=0, miss=0, others=[])
@@ -362,7 +369,10 @@ def test_progress_covers_the_whole_work_and_a_second_run_is_quick(video):
     args = {"map_video": False, "progress": shares.append, "step": steps.append}
     first = match.analyze_match(video, cfg, **args)
     assert shares == sorted(shares) and shares[-1] <= 1
-    assert steps[0] == "Finding the players" and steps[-1] == "Finding hits and bounces"
+    assert (
+        steps[:2] == ["Following the ball", "Finding the players"]
+        and steps[-1] == "Finding hits and bounces"
+    )
 
     assert match.is_quick(video, cfg)
     shares.clear()
@@ -379,14 +389,14 @@ def test_stopping_keeps_what_was_found(video):
     cfg = load_court_config(find_root() / "configs" / "court.yaml", ["pose.name=fake_rally"])
 
     def stop(share):
-        if share > match.FIND + 0.05:
+        if share > match.PATH + 0.1:
             raise KeyboardInterrupt
 
-    FakeRally.calls = 0
+    steps = []
     with pytest.raises(KeyboardInterrupt):
         match.analyze_match(video, cfg, map_video=False, progress=stop)
-    match.analyze_match(video, cfg, map_video=False)
-    assert FakeRally.calls == 1
+    match.analyze_match(video, cfg, map_video=False, step=steps.append)
+    assert steps[0] == "Finding the players"  # the ball isn't followed again
 
 
 def test_saved_events_come_back_the_same(tmp_path):
@@ -406,3 +416,30 @@ def test_saved_events_come_back_the_same(tmp_path):
             (e.kind, e.seconds, e.end, *e.xy) for e in found
         ]
         saved.path.unlink()
+
+
+def test_people_are_searched_less_often_between_rallies(monkeypatch):
+    ball = BallPath(np.zeros((900, 2)), np.ones(900, bool), 30.0)
+    play = np.arange(900) < 300
+    monkeypatch.setattr(match, "near_play", lambda *_: play)
+    search = match.search_at(ball, 3, DetectionConfig(), COURT)
+    assert len(search) == 300 and search[:100].all()
+    assert search[100:].mean() == pytest.approx(1 / 3, abs=0.01)
+    assert match.search_at(ball, 3, DetectionConfig(pause_fps=None), COURT).all()
+
+
+def test_pictures_that_are_not_searched_leave_the_others_in_place(video, monkeypatch):
+    COURT.save(video.with_suffix(".court.json"))
+    cfg = load_court_config(find_root() / "configs" / "court.yaml", ["pose.name=fake_rally"])
+    monkeypatch.setattr(match, "near_play", lambda ball, c: np.zeros(len(ball.xy), bool))
+    asked = []
+    monkeypatch.setattr(
+        match,
+        "detect_people",
+        lambda frames, *_: [frame([(0.0, 12.0)]) for f in frames if asked.append(1) is None],
+    )
+    m = match.analyze_match(video, cfg, map_video=False)
+    T = m.paths.xy.shape[1]
+    assert len(asked) == -(-T // 3)
+    assert np.flatnonzero(m.paths.seen[1])[1:4].tolist() == [6, 9, 12]
+    assert np.isfinite(m.paths.xy[1, 1 : 3 * len(asked) - 2]).all()  # filled in between

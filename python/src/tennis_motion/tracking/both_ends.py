@@ -45,7 +45,7 @@ class BothEndsTracker(CourtTracker):
         frame, boxes, keypoints, at = frame[ok], boxes[ok], keypoints[ok], at[ok]
 
         outside = np.linalg.norm(np.maximum(np.abs(at) - self.free, 0), axis=1)
-        still = 2 * np.maximum(self._occupied(frame, at, T) - 0.5, 0)
+        still = 2 * np.maximum(self._occupied(frame, at) - 0.5, 0)
         value = (
             1
             - self.outside_cost * outside
@@ -60,14 +60,18 @@ class BothEndsTracker(CourtTracker):
             tracks.boxes[end, frame[path]] = boxes[path]
         return tracks
 
-    def _occupied(self, frame: np.ndarray, at: np.ndarray, T: int) -> np.ndarray:
-        """Share of the video during which anyone is within about a metre of each position."""
+    def _occupied(self, frame: np.ndarray, at: np.ndarray) -> np.ndarray:
+        """How often anyone is within about a metre of each position.
+
+        As a share of the pictures with anyone in them, because not every picture is searched.
+        """
         cell = np.floor((at + self.limit) / 0.5).astype(int) + 1
         shape = tuple(np.ceil(self.limit * 4).astype(int) + 3)
         near = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
         marks = np.concatenate([np.ravel_multi_index((cell + d).T, shape) for d in near])
         once = np.unique(np.tile(frame, len(near)) * np.int64(np.prod(shape)) + marks)
-        share = np.bincount(once % np.prod(shape), minlength=int(np.prod(shape))) / T
+        share = np.bincount(once % np.prod(shape), minlength=int(np.prod(shape)))
+        share = share / max(1, len(np.unique(frame)))
         return share[np.ravel_multi_index(cell.T, shape)]
 
     def _best_path(
@@ -75,6 +79,8 @@ class BothEndsTracker(CourtTracker):
     ) -> np.ndarray:
         """Indices of the path with the highest total value. Skipped frames are worth nothing."""
         n = len(frame)
+        if not n:  # nobody was ever at this end
+            return np.zeros(0, int)
         total, previous = value.copy(), np.full(n, -1)
         window, restart = max(1, round(self.max_gap * fps)), self.restart_cost * fps
         starts = np.flatnonzero(np.diff(frame, prepend=-1))

@@ -8,11 +8,14 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import cv2
 import numpy as np
 
 from .base import BALL_DETECTORS, BallDetector
+
+WORKERS = 4  # pictures searched at the same time
 
 
 @BALL_DETECTORS.register("moving_spots")
@@ -33,13 +36,19 @@ class MovingSpots(BallDetector):
         margin = 2 * step  # a slow ball needs a second look, further away in time
         recent: deque[np.ndarray] = deque(maxlen=2 * margin + 1)
         found, n = [], 0
-        for f in frames:
-            n += 1
-            # A yellow or white ball is bright in both green and red.
-            light = cv2.min(cv2.extractChannel(f, 1), cv2.extractChannel(f, 2))
-            recent.append(cv2.GaussianBlur(light, (3, 3), 0))
-            if len(recent) == recent.maxlen:
-                found.append(self._spots(*(recent[i * step] for i in range(5))))
+        waiting: deque[Future] = deque()
+        with ThreadPoolExecutor(WORKERS) as pool:
+            for f in frames:
+                n += 1
+                # A yellow or white ball is bright in both green and red.
+                light = cv2.min(cv2.extractChannel(f, 1), cv2.extractChannel(f, 2))
+                recent.append(cv2.GaussianBlur(light, (3, 3), 0))
+                if len(recent) == recent.maxlen:
+                    five = [recent[i * step] for i in range(5)]
+                    waiting.append(pool.submit(self._spots, *five))
+                if len(waiting) > 2 * WORKERS:  # more would only fill the memory
+                    found.append(waiting.popleft().result())
+            found += [w.result() for w in waiting]
         if n < recent.maxlen:
             return [np.empty((0, 2))] * n
         nothing = [np.empty((0, 2))] * margin

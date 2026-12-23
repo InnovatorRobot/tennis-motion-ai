@@ -10,6 +10,7 @@ from rally_sim import filmed
 from test_court import SIZE, clicks
 from test_phone import CORNER, WIDE, visible
 
+from tennis_motion.ball import near_play
 from tennis_motion.calibrate import calibrate
 from tennis_motion.config import PositionConfig, RallyConfig
 from tennis_motion.court import HALF_LENGTH, HALF_SINGLES
@@ -64,6 +65,31 @@ def test_hits_and_bounces_are_found_and_placed(name):
     assert hit / total > 0.9
     assert extra <= 0.1 * total
     assert np.median(off) < 1  # the reported error isn't too optimistic
+
+
+@pytest.mark.parametrize("name", VIEWS)
+def test_every_hit_is_near_play(name):
+    """Also for a low camera, where the far half is a thin strip."""
+    c = calibrate(visible(noise=0, **VIEWS[name]), SIZE)
+    for seed in range(4):
+        ball, _, _, events, _ = filmed(np.random.default_rng(seed), **VIEWS[name])
+        rest = np.full((600, 2), np.nan)
+        xy = np.concatenate([rest, ball.xy, rest])
+        play = near_play(BallPath(xy, np.isfinite(xy[:, 0]), ball.fps), c)
+        assert all(play[600 + int(e[1] * ball.fps)] for e in events)
+        assert not play[:400].any() and not play[-400:].any()
+
+
+def test_a_shoe_is_no_ball_in_play():
+    c = calibrate(clicks(), SIZE)
+    t = np.arange(1200) / 60
+    feet = c.to_image(np.column_stack([4 * np.sin(2 * t), np.full(len(t), -12.0)]))
+    over = (t > 10) & (t < 11)  # one real shot
+    feet[over] = c.to_image(np.column_stack([0 * t, 24 * (t - 10) - 12])[over])
+    play = near_play(BallPath(feet, np.ones(len(t), bool), 60.0), c)
+    assert play[600:660].all() and not play[t < 6.5].any() and not play[t > 14.5].any()
+    never = BallPath(np.full((90, 2), np.nan), np.zeros(90, bool), 30.0)
+    assert near_play(never, c).all()  # nobody knows, so nothing is left out
 
 
 def test_rallies_shots_and_change_of_ends():

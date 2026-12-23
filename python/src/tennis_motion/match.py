@@ -8,7 +8,7 @@ import inspect
 import json
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from functools import cache
 from itertools import islice
 from pathlib import Path
@@ -17,7 +17,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .ball import BALL_DETECTORS, Distinct, find_path
+from .ball import BALL_DETECTORS, Distinct, find_path, near_play
 from .config import ComponentSpec, CourtConfig, DetectionConfig
 from .court import HALF_DOUBLES, HALF_LENGTH, Calibration, CourtError, ground_position
 from .court_map import heatmap, write_map_video
@@ -34,7 +34,7 @@ from .viewpoint import Viewpoint, viewpoint
 # Share of the expected height. Players bending down were at least 0.54, and a head alone 0.25.
 SMALLEST = 0.45
 # Shares of the time after which the steps end. Measured on clips of 30 and 60 frames per second.
-FIND, FOLLOW, PATH = 0.60, 0.91, 0.97
+BALL, PATH, FIND, JOINTS = 0.20, 0.30, 0.77, 0.97
 TOGETHER = 8  # frames in memory at once, which can be 4K
 Progress = Callable[[float], None]  # gets the share that is done; may raise to stop the work
 Box = tuple[int, int, int, int]  # x1, y1, x2, y2
@@ -224,13 +224,14 @@ class Steps:
     @classmethod
     def of(cls, video: Path, cfg: CourtConfig, c: Calibration, every: int) -> Steps:
         spec = [cfg.pose.model_dump(), cfg.detection.model_dump(), asdict(c), every]
-        people = Saved(video, "npz", *spec)
-        code = _code(COURT_TRACKERS.get(cfg.tracker.name), ground_position)
-        tracks = Saved(video, "tracks.npz", people.key, cfg.tracker.model_dump(), code)
         found = cfg.ball.model_dump() if cfg.ball else None
         spots = Saved(video, "ball.npz", found)
         ball = Saved(video, "path.npz", spots.key, _code(find_path))
-        rules = cfg.rallies.model_dump(), _code(find_events, ground_position)
+        pauses = [ball.key, _code(near_play)] if cfg.ball and cfg.detection.pause_fps else []
+        people = Saved(video, "npz", *spec, *pauses)
+        code = _code(COURT_TRACKERS.get(cfg.tracker.name), ground_position)
+        tracks = Saved(video, "tracks.npz", people.key, cfg.tracker.model_dump(), code)
+        rules = cfg.rallies.model_dump(), _code(find_events, ground_position, near_play)
         events = Saved(video, "events.npz", tracks.key, ball.key, *rules)
         return cls(people, tracks, spots, ball, events)
 
@@ -260,6 +261,7 @@ def _people(
     cfg: CourtConfig,
     c: Calibration,
     every: int,
+    ball: BallPath | None,
     saved: Saved,
     model: Callable[[], PoseModel],
     progress: Progress | None,
@@ -268,9 +270,22 @@ def _people(
     if d := saved.load():
         return [Detections(*x) for x in _split(d, "boxes", "keypoints")], d["shift"], d["metres"]
     frames = Watch(read_frames(video, progress), video_info(video).fps, c)
-    found = detect_people(islice(frames, 0, None, every), model(), c, cfg.detection)
-    if not found:
+    search = search_at(ball, every, cfg.detection, c) if ball else None
+    some: list[int] = []  # the pictures in which people were searched
+
+    def chosen() -> Iterator[np.ndarray]:
+        for t, f in enumerate(islice(frames, 0, None, every)):
+            if search is None or t >= len(search) or search[t]:
+                some.append(t)
+                yield f
+
+    people = detect_people(chosen(), model(), c, cfg.detection)
+    if not people:
         raise ValueError(f"This video has no frames: {video}")
+    count = len(search) if search is not None else len(people)
+    found = [Detections.empty()] * max(count, some[-1] + 1)
+    for t, d in zip(some, people, strict=True):
+        found[t] = d
     saved.write(
         count=[len(d.boxes) for d in found],
         boxes=np.concatenate([d.boxes for d in found]),
@@ -279,6 +294,20 @@ def _people(
         metres=frames.metres,
     )
     return found, np.array(frames.shift), np.array(frames.metres)
+
+
+def search_at(ball: BallPath, every: int, cfg: DetectionConfig, c: Calibration) -> np.ndarray:
+    """(T,) In which of the pictures, `every` frames apart, are people worth searching?
+
+    Between rallies, a few per second are enough to know where the players are.
+    """
+    play = near_play(ball, c)
+    search = np.array([play[i : i + every].any() for i in range(0, len(play), every)], bool)
+    if cfg.pause_fps is None:
+        search[:] = True
+    else:
+        search[:: max(1, round(ball.fps / every / cfg.pause_fps))] = True
+    return search
 
 
 def _spots(
@@ -317,7 +346,9 @@ def _events(
     if d := saved.load():
         rows = zip(d["kind"], d["seconds"], d["end"], d["xy"], strict=True)
         return [BallEvent(str(k), float(s), int(e), xy) for k, s, e, xy in rows]
-    events = find_events(ball, tracks, fps, c, cfg.rallies, progress)
+    # Between rallies, what looks like the ball is often a shoe, and few pictures show the players.
+    flying = replace(ball, xy=np.where(near_play(ball, c)[:, None], ball.xy, np.nan))
+    events = find_events(flying, tracks, fps, c, cfg.rallies, progress)
     saved.write(
         kind=np.array([e.kind for e in events], dtype=str),
         seconds=np.array([e.seconds for e in events], float),
@@ -362,23 +393,25 @@ def analyze_match(
     saved = Steps.of(video, cfg, c, every)
     model = cache(lambda: POSE_MODELS.build(cfg.pose))
 
-    spots = saved.spots.load() if cfg.ball else None
+    ball = None
+    if cfg.ball:
+        spots = saved.spots.load()
+        if spots is None:
+            step("Following the ball")
+            frames = read_frames(video, _part(progress, 0, BALL))
+            spots = _spots(frames, cfg.ball, video_fps, saved.spots)
+        ball = _ball(spots, video_fps, saved.ball, _part(progress, BALL, PATH))
     if d := saved.tracks.load():
         by_end, shift, metres = PlayerTracks(d["keypoints"], d["boxes"]), d["shift"], d["metres"]
     else:
         step("Finding the players")
-        part = _part(progress, 0, FIND)
-        people, shift, metres = _people(video, cfg, c, every, saved.people, model, part)
+        part = _part(progress, PATH if ball else 0, FIND)
+        people, shift, metres = _people(video, cfg, c, every, ball, saved.people, model, part)
         by_end = COURT_TRACKERS.build(cfg.tracker).track(people, c, fps)
-    joints = no_joints(by_end).any() and not d
-    if joints or (cfg.ball and spots is None):
-        step("Following the players and the ball" if cfg.ball else "Following the players")
-        frames = read_frames(video, _part(progress, FIND, FOLLOW))
-        if joints:
-            frames = add_joints(frames, model(), by_end, every)
-        if cfg.ball and spots is None:
-            spots = _spots(frames, cfg.ball, video_fps, saved.spots)
-        deque(frames, 0)  # reads what is left
+        if no_joints(by_end).any():
+            step("Following the players")
+            frames = read_frames(video, _part(progress, FIND, JOINTS))
+            deque(add_joints(frames, model(), by_end, every), 0)
     if not d:
         arrays = {"keypoints": by_end.keypoints, "boxes": by_end.boxes}
         saved.tracks.write(**arrays, shift=shift, metres=metres)
@@ -387,10 +420,6 @@ def analyze_match(
     paths = to_paths(tracks, c, fps, cfg.positions)
     stats = summarize(paths, cfg.movement)
     shots, bounces, kpis = [], [], None
-    ball = None
-    if spots is not None:
-        step("Finding hits and bounces")
-        ball = _ball(spots, video_fps, saved.ball, _part(progress, FOLLOW, PATH))
 
     out = {k: video.with_suffix(f".court.{k}") for k in ("csv", "stats.json", "heatmap.png", "mp4")}
     camera = viewpoint(c)
@@ -401,7 +430,8 @@ def analyze_match(
     if ball:
         out["ball.csv"] = video.with_suffix(".court.ball.csv")
         write_ball(ball, out["ball.csv"])
-        part = _part(progress, PATH, 1)
+        step("Finding hits and bounces")
+        part = _part(progress, JOINTS, 1)
         events = _events(ball, by_end, fps, c, cfg, saved.events, part)
         shots, bounces = find_shots(events, by_end, paths, c, cfg.rallies, hands, change_ends)
         kpis = measure(shots, bounces, paths, cfg.kpis)

@@ -36,9 +36,10 @@ Import the original file, not one that was sent through a messaging app, because
 
 ## Computing time
 
-On 4 CPU cores, one minute of 1080p video takes about 5 to 6 minutes in the app, of which one or two make a copy
-that every browser can play. This is estimated from clips of 4 to 15 seconds. 4K takes longer, and wasn't
-measured again since the analysis changed.
+On 4 CPU cores, one minute of 1080p play takes about 4 to 5 minutes in the app, of which up to one makes a copy
+that every browser can play. A minute between rallies takes about 2, because players are searched less often then.
+This is estimated from clips of 4 to 24 seconds, in which the pause was made by erasing the ball. 4K takes
+longer, and wasn't measured again since the analysis changed.
 
 ## What was tested
 

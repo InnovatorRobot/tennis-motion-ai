@@ -58,9 +58,13 @@ part of such a video.
 | Pictures | `court_map.py` | Map video and heatmaps |
 
 - **Two models:** YOLOX-tiny finds the people, and `both_ends` picks the players from the boxes. MediaPipe then places
-  the joints of those two, while the ball is searched, so the video isn't read once more. Someone at the bottom
+  the joints of those two. Someone at the bottom
   edge of the picture gets joints earlier, because the box doesn't show the feet. Ankles give the position, wrists
   and shoulders the shots.
+- **Ball first:** `near_play` tells from the ball's path when it goes up and down the court. Elsewhere, people are searched
+  3 times per second instead of 10 (`pause_fps`), and no hits are looked for. On real clips, 3 per second gave positions
+  0.03 to 0.09 m from those with 10 (middle values), but missed a third of the hits. When the ball is hardly ever
+  found, every part is searched fully.
 - **Saved steps:** `Steps` in `match.py` keeps people, tracks, ball spots, the ball's path and events beside the video. Each
   key covers the settings, the steps before it and, from the tracker on, the source code. If you change the code
   of a pose model or ball detector, delete `*.court.npz` and `*.court.ball.npz`. A change of ends needs none of
