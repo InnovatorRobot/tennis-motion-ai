@@ -25,8 +25,9 @@ def test_court_config_is_valid(name):
     COURT_TRACKERS.build(cfg.tracker)
 
 
-def test_matches_do_not_need_yolo11():
+def test_the_defaults_do_not_need_yolo11():
     """Its licence rules out a closed-source product. See docs/licences.md."""
+    assert "yolo11" not in load_config(BASE).model_dump_json()
     assert "yolo11" not in load_court_config(find_root() / "configs/court.yaml").model_dump_json()
 
 

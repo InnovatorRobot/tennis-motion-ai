@@ -91,16 +91,16 @@ More about [the ball](ball.md) and [shots and bounces](shots.md).
 
 | Stroke | Segmenter | The four moments | Tells experts apart (0.5 is chance) |
 |---|---|---|---|
-| Forehand | `sweep` | Start, end of backswing, peak speed, finish | 0.73 |
-| One-handed backhand | `sweep_backhand` | The same | 0.86 |
-| Two-handed backhand | `sweep_backhand` | The same | 0.86 |
-| Serve | `serve` | Start of toss, trophy position, contact, finish | 0.71 |
+| Forehand | `sweep` | Start, end of backswing, peak speed, finish | 0.70 |
+| One-handed backhand | `sweep_backhand` | The same | 0.85 |
+| Two-handed backhand | `sweep_backhand` | The same | 0.81 |
+| Serve | `serve` | Start of toss, trophy position, contact, finish | 0.82 |
 
 The last column says how well all measurements together tell the 24 experts from the 31 beginners, each
 player judged by a model that hasn't seen them. It is the area under the ROC curve.
 
 - **Each kind has its own reference.** One- and two-handed backhands share segmenter and measurements, but not
-  expert ranges. A small model tells them apart, right for 97.3% of backhands by players it hadn't seen.
+  expert ranges. A small model tells them apart, right for 98.2% of backhands by players it hadn't seen.
 - **Contact in a serve** is where the racket hand is highest. The ball isn't used, so it can be a few
   pictures off. The phases were only checked by eye, on 10 random clips of each kind. In a swing where the
   player hardly lifts the tossing arm, the trophy position means little.
@@ -118,8 +118,8 @@ can mislead it, so the evidence of a player's swings is added up. Tested on play
 | 95% interval, from resampling the 55 players | 91 to 96% | 96 to 99% | 97 to 100% | 99 to 100% | 100% |
 | Right hand found, MediaPipe | 96.1% | 98.7% | 99.2% | 99.5% | 99.8% |
 
-- **The app asks when it isn't sure.** With YOLO11 that happens for 24% of single swings, and the answer is right
-  for 99% of the others. With three swings it asks in 4%. The user can always choose the arm, and a choice counts
+- **The app asks when it isn't sure.** That happens for 18% of single swings, and the answer is right
+  for 99% of the others. With three swings it asks in 2%. The user can always choose the arm, and a choice counts
   for the player's later swings.
 - **The right answers were checked by eye** for all 55 players, because THETIS doesn't say who is left-handed.
   They are in `datasets/thetis.py`. An earlier version let each player's clips vote, which was wrong for 4

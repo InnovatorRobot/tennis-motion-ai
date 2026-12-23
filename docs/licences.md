@@ -6,8 +6,8 @@ reading the linked files. This isn't legal advice: ask a lawyer before selling a
 ## In short
 
 - **Private use and experiments** are fine as things are.
-- **A closed-source product** can't use the YOLO11 model without a paid licence. Matches don't use it any more.
-  The baseline for single swings still does, and `configs/experiments/mediapipe.yaml` replaces it there.
+- **A closed-source product** can't use the YOLO11 model without a paid licence. Nothing uses it
+  any more, unless you choose one of the two YOLO11 configs.
 - **Models trained on THETIS shouldn't go into a product** until its authors have agreed.
 
 ## In use now
@@ -16,9 +16,9 @@ reading the linked files. This isn't legal advice: ask a lawyer before selling a
 |---|---|---|
 | [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE), finds people in matches | Apache-2.0 for the repository that publishes the weights. No separate terms for the weights found | Fine for any use, as far as stated. Keep the notice. Trained on COCO pictures. Downloaded on first use |
 | Code of this repository | None chosen yet | Everyone can read it, nobody else may reuse it |
-| YOLO11, now only for swings: [pose model](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) | AGPL-3.0, or a [paid licence](https://www.ultralytics.com/license) | Ultralytics says that this covers its trained models too, and that a project using them must be open under AGPL-3.0 or have the paid licence. Downloaded on first use, not part of this repository |
+| YOLO11, now only to compare with: [pose model](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) | AGPL-3.0, or a [paid licence](https://www.ultralytics.com/license) | Ultralytics says that this covers its trained models too, and that a project using them must be open under AGPL-3.0 or have the paid licence. Downloaded on first use, not part of this repository |
 | [THETIS](https://github.com/THETIS-dataset/dataset) videos | None stated. The README only asks for a citation | No permission to share or sell. Never publish the videos, skeletons, or models trained on them |
-| MediaPipe Pose, for joints in matches, and for swings if chosen | Apache-2.0 | Fine for any use. Keep the notice. Downloaded on first use |
+| MediaPipe Pose, for joints in matches and in swings | Apache-2.0 | Fine for any use. Keep the notice. Downloaded on first use |
 | Trained models and expert ranges (`artifacts/`) | Follow from THETIS and the pose model | Local only |
 | Ball tracking, court, shots and bounces | Own code, no trained model | No terms from others |
 | Python packages | MIT, BSD or Apache-2.0 | Fine for any use. Keep their notices |
@@ -78,11 +78,11 @@ the terms of the videos that it learned from still need checking.
 
 1. **A licence for this repository.** Decided on 23 December 2026: none for now. The options for later:
    - *AGPL-3.0*: everyone may use it, and must share their changes, also when they offer it as a service. This
-     fits YOLO11, which the swing baseline uses.
+     also fits YOLO11, if someone wants it back.
    - *Apache-2.0 or MIT*: everyone may do nearly anything with the code, also in closed products. Users of
      YOLO11 are still bound by its terms.
    - *None, as now*: keeps every option open for a product. Nobody can contribute easily.
 2. **THETIS:** ask the authors whether trained models may be used in a product, or record own players, with
    their written consent.
-3. **YOLO11 for swings:** train the app's model with MediaPipe before making a product. Decided on 23 December
-   2026 for matches: replaced.
+3. **YOLO11:** decided on 23 December 2026: replaced by YOLOX and MediaPipe, in matches and in swings. A model that
+   was trained before that still uses YOLO11, so train the app's model again before making a product.

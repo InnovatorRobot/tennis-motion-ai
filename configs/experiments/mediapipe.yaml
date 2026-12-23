@@ -1,4 +1,0 @@
-extends: ../baseline.yaml
-name: mediapipe
-description: Can a pose model with a permissive licence replace YOLO11?
-pose: {name: mediapipe, params: {weights: pose_landmarker_full}}

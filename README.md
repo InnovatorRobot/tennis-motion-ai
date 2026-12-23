@@ -45,19 +45,12 @@ name: random_forest
 classifier: {name: random_forest}
 ```
 
-### Swings without YOLO11
+### If you trained a model before
 
-Google's MediaPipe Pose does as well for single swings, and its Apache-2.0 licence allows closed-source products.
-These commands train with it and use it in the app:
-
-```bash
-uv run tmotion extract -c ../configs/experiments/mediapipe.yaml
-uv run tmotion run -c ../configs/experiments/mediapipe.yaml
-uv run tmotion promote latest
-```
-
-Swings that were analysed before have to be analysed again, and the app says so. Matches never use YOLO11,
-unless you ask for it with `-c ../configs/court_yolo11.yaml`.
+The baseline used YOLO11 until 23 December 2026. Now it uses Google's MediaPipe Pose, which does as well and whose
+Apache-2.0 licence allows closed-source products. The app keeps the model that you promoted, so train it again with
+`extract`, `run` and `promote` from the quick start. After that, the app asks you to analyse older swings again.
+YOLO11 is still there to compare with: `configs/experiments/yolo11.yaml` and `configs/court_yolo11.yaml`.
 
 To add your own model, tracker, metric or dataset, see [docs/extending.md](docs/extending.md).
 
@@ -119,15 +112,15 @@ different player splits.
 
 | Experiment | Accuracy | Change from baseline (95% interval) |
 |---|---|---|
-| `baseline` (YOLO11 skeletons, SVM) | 98.1% | |
-| `mediapipe` (MediaPipe skeletons) | 98.6% | +0.6 points (-0.7 to +1.7) |
-| `no_smoothing` | 97.7% | -0.4 points (-1.4 to +0.5) |
-| `random_forest` | 97.3% | -0.8 points (-2.1 to +0.2) |
-| `logistic_regression` | 97.4% | -0.7 points (-1.5 to +0.1) |
-| `svm_velocity` | 97.1% | -0.9 points (-1.6 to -0.3) |
+| `baseline` (MediaPipe skeletons, SVM) | 98.6% | |
+| `yolo11` (YOLO11 skeletons) | 98.1% | -0.6 points (-1.7 to +0.7) |
+| `no_smoothing` | 98.2% | -0.4 points (-1.0 to +0.1) |
+| `random_forest` | 97.9% | -0.8 points (-1.6 to -0.2) |
+| `logistic_regression` | 98.1% | -0.5 points (-1.0 to -0.1) |
+| `svm_velocity` | 97.8% | -0.8 points (-1.3 to -0.4) |
 
 These scores need the correct racket hand. If the hand is guessed from a single clip, the baseline
-drops to 78.5%, so the app asks for it.
+drops to 79.6%, so the app asks for it.
 
 ## Known limits
 
@@ -135,7 +128,7 @@ drops to 78.5%, so the app asks for it.
 - **No ball in swing analysis.** THETIS has practice swings at about 18 FPS. Peak hand speed stands in for contact.
 - **Not tested on rallies or phone video.**
 - **Phases have no ground truth.** They were only checked by eye on a few dozen frames.
-- **Tips are hints.** All metrics together tell experts from beginners only moderately (AUC 0.73), and
+- **Tips are hints.** All metrics together tell experts from beginners only moderately (AUC 0.70 to 0.85), and
   no coach has checked the wording.
 
 ## Repository
@@ -155,7 +148,7 @@ drops to 78.5%, so the app asks for it.
 
 - This project has no licence yet, so nobody else may reuse the code.
 - **YOLOX and MediaPipe**, which find the players in matches, are Apache-2.0.
-- **YOLO11** weights (Ultralytics) are AGPL-3.0, or need a paid licence for closed-source products. The baseline
-  for single swings still uses them. All weights are downloaded on first use and aren't part of this repository.
+- **YOLO11** weights (Ultralytics) are AGPL-3.0, or need a paid licence for closed-source products. Nothing uses
+  them unless you ask for it. All weights are downloaded on first use and aren't part of this repository.
 - **THETIS** states no licence. Don't publish its videos or anything extracted from them. Cite
   Gourgari et al., *THETIS: Three Dimensional Tennis Shots, a Human Action Dataset*, CVPR Workshops 2013.
