@@ -151,6 +151,37 @@ def calibrate(
 
 
 @app.command()
+def court(
+    video: Path,
+    calibration: Annotated[
+        Path | None, typer.Option(help="Default: the file that `calibrate` wrote for this video")
+    ] = None,
+    change_ends: Annotated[
+        list[float] | None,
+        typer.Option(help="Second at which the players changed ends. Repeat for each change."),
+    ] = None,
+    config: Annotated[
+        Path | None, typer.Option("--config", "-c", help="Default: configs/court.yaml")
+    ] = None,
+    set_: Set = None,
+    map_video: Annotated[bool, typer.Option(help="Write the video with the court map")] = True,
+) -> None:
+    """Follow both players of a singles match, and map where they move."""
+    from .config import load_court_config
+    from .match import analyze_match
+
+    cfg = load_court_config(config or find_root() / "configs" / "court.yaml", set_)
+    m = analyze_match(video, cfg, calibration, change_ends or [], map_video)
+    for s in m.stats:
+        print(f"{s.player}: position known {s.known:.0%} of the time")
+        if s.known:
+            print(f"  distance {s.distance:.0f} m, top speed {s.top_speed:.1f} m/s")
+            print("  " + ", ".join(f"{k} {v:.0%}" for k, v in s.zones.items()))
+    for f in m.files:
+        print(f"Wrote {f}")
+
+
+@app.command()
 def components() -> None:
     """List everything that a config can choose from."""
     from .classifiers import CLASSIFIERS
@@ -159,9 +190,9 @@ def components() -> None:
     from .metrics import METRICS
     from .pose import POSE_MODELS
     from .segmentation import SEGMENTERS
-    from .tracking import TRACKERS
+    from .tracking import COURT_TRACKERS, TRACKERS
 
-    for r in (DATASETS, POSE_MODELS, TRACKERS, SEGMENTERS, FEATURES, CLASSIFIERS):
+    for r in (DATASETS, POSE_MODELS, TRACKERS, COURT_TRACKERS, SEGMENTERS, FEATURES, CLASSIFIERS):
         print(f"{r.kind:18} {', '.join(r.names())}")
     print(f"{'metrics':18} {', '.join(METRICS)}")
 

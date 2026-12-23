@@ -17,7 +17,7 @@ FEET = np.array([(x, y) for x in (-5.0, -1.5, 2.0, 5.0) for y in (-13.0, -8.0, -
 
 
 def camera(court, k1=0.0, at=(0.5, -20.0, 6.0), target=(0.0, 0.0), f=1250.0):
-    """Pixels of ground points, for a camera at `at` that looks at `target`."""
+    """Pixels of (N, 2) ground points or (N, 3) points, for a camera that looks at `target`."""
     at = np.array(at)
     z = np.array([*target, 0.0]) - at
     z /= np.linalg.norm(z)
@@ -25,8 +25,9 @@ def camera(court, k1=0.0, at=(0.5, -20.0, 6.0), target=(0.0, 0.0), f=1250.0):
     x /= np.linalg.norm(x)
     R = np.array([x, np.cross(z, x), z])
     K = np.array([[f, 0, SIZE[0] / 2], [0, f, SIZE[1] / 2], [0, 0, 1]])
-    ground = np.column_stack([court, np.zeros(len(court))])
-    px, _ = cv2.projectPoints(ground, cv2.Rodrigues(R)[0], -R @ at, K, np.array([k1, 0, 0, 0.0]))
+    points = np.zeros((len(court), 3))
+    points[:, : court.shape[1]] = court
+    px, _ = cv2.projectPoints(points, cv2.Rodrigues(R)[0], -R @ at, K, np.array([k1, 0, 0, 0.0]))
     return px[:, 0]
 
 

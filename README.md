@@ -47,18 +47,32 @@ classifier: {name: random_forest}
 
 To add your own model, tracker, metric or dataset, see [docs/extending.md](docs/extending.md).
 
-## Calibrate a court camera
+## Map a match
 
-This is the first step towards court analysis. It maps a fixed camera's pixels to metres on the court.
+Use a fixed, raised camera that sees the whole court. This follows both players of a singles match.
 
 ```bash
 uv run tmotion calibrate match.mp4                              # writes a page for marking the court
 uv run tmotion calibrate match.mp4 --points court-points.json   # writes match.court.json
+uv run tmotion court match.mp4                                  # positions, statistics and map
+uv run tmotion court match.mp4 --change-ends 312 --change-ends 840   # seconds when they swapped ends
 ```
 
-Mark at least 4 points, and preferably 8 or more. That lets it measure its own error and correct a
-curved lens. Calibrate again if the camera moves or zooms. It has only been tested on simulated
-cameras so far.
+`tmotion court` writes these beside the video:
+
+| File | Contents |
+|---|---|
+| `match.court.mp4` | The video beside a map of the court from above |
+| `match.court.heatmap.png` | Where each player spent time |
+| `match.court.stats.json` | Distance, speed and court zones |
+| `match.court.csv` | Every position in metres, marked as seen, filled in or unknown |
+
+Mark at least 4 court points, and preferably 8 or more, so that the calibration can measure its own
+error and correct a curved lens. Calibrate again if the camera moves or zooms.
+
+**This hasn't been tested on real match video yet**, only on simulated cameras and on photos of people
+pasted onto a drawn court. It is also slow without a GPU: about 5 times the length of the video on 4 CPU
+cores. The detections are saved, so running it again is quick.
 
 ## Results so far
 

@@ -63,6 +63,37 @@ class ExperimentConfig(Strict):
         return f"{self.pose.name}-{self.tracker.name}-{digest}"
 
 
+class DetectionConfig(Strict):
+    fps: float = 10.0  # pictures analysed per second of video; enough for running players
+    # YOLO11n-pose found all test players at 100 pixels, about half at 76 and none at 48.
+    player_pixels: float = 110.0  # smallest player height in the model's input
+    model_size: int = 640  # the pose model's input size
+
+
+class PositionConfig(Strict):
+    """Times in seconds, speeds in metres per second."""
+
+    max_gap: float = 0.5  # fill shorter gaps, and leave longer ones empty
+    median: float = 0.4  # window that removes jumps and single bad frames
+    smooth: float = 0.15  # width of the Gaussian that follows
+    max_speed: float = 12.0  # a faster move is a tracking jump, not running
+
+
+class MovementConfig(Strict):
+    min_speed: float = 0.5  # slower is standing still, so that jitter adds no distance
+    speed_window: float = 0.5  # top speed is held for this long
+
+
+class CourtConfig(Strict):
+    """How to analyse a court video. See configs/court.yaml."""
+
+    pose: ComponentSpec
+    tracker: ComponentSpec
+    detection: DetectionConfig = Field(default_factory=DetectionConfig)
+    positions: PositionConfig = Field(default_factory=PositionConfig)
+    movement: MovementConfig = Field(default_factory=MovementConfig)
+
+
 def find_root() -> Path:
     """Repository root: $TMOTION_HOME, or the nearest parent that has configs/baseline.yaml."""
     if home := os.environ.get("TMOTION_HOME"):
@@ -95,6 +126,14 @@ def _read(path: Path, seen: tuple[Path, ...] = ()) -> dict[str, Any]:
 
 
 def load_config(path: Path, overrides: list[str] | None = None) -> ExperimentConfig:
+    return ExperimentConfig.model_validate(_load(path, overrides))
+
+
+def load_court_config(path: Path, overrides: list[str] | None = None) -> CourtConfig:
+    return CourtConfig.model_validate(_load(path, overrides))
+
+
+def _load(path: Path, overrides: list[str] | None) -> dict[str, Any]:
     """Read YAML, follow `extends`, then apply `a.b.c=value` overrides from the command line."""
     data = _read(path)
     for item in overrides or []:
@@ -105,4 +144,4 @@ def load_config(path: Path, overrides: list[str] | None = None) -> ExperimentCon
         for part in reversed(key.split(".")):
             patch = {part: patch}
         data = merge(data, patch)
-    return ExperimentConfig.model_validate(data)
+    return data

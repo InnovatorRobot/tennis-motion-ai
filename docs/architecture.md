@@ -32,6 +32,29 @@ A calibration describes a camera and not an experiment, so it isn't part of the 
 - **Error:** each point is left out in turn and predicted from the others.
 - **Lens:** one curvature parameter, used only if it cuts that error by at least 20%. It needs 7 points.
 
+## Match analysis
+
+`match.py` connects these steps for `tmotion court`, configured by `configs/court.yaml`.
+
+| Step | Where | Output |
+|---|---|---|
+| Find people | `PoseModel`, on the picture and on zoomed areas | `Detections` per frame |
+| Follow both players | `CourtTracker` | `PlayerTracks`, near end first |
+| Positions | `movement.to_paths` | `CourtPaths` in metres |
+| Statistics | `movement.summarize` | `Movement` per player |
+| Pictures | `court_map.py` | Map video and heatmaps |
+
+- **Zoomed areas:** the pose model shrinks pictures to 640 pixels. In a check with pasted photos it found
+  every player at 100 pixels, half at 76 and none at 48. `zoom_areas` covers the court so that players are
+  always larger than that. This takes about 10 areas in full HD, and nearly all of the computing time.
+- **Best path:** `both_ends` looks at the whole video at once, so a ball kid isn't picked up when a player
+  is hidden for a while. It assumes one player per side, so doubles needs another `CourtTracker`.
+- **Ends and players:** tracks belong to an end of the court. The user says when the players change ends.
+- **Unknown stays unknown:** gaps up to half a second are filled and marked. Longer ones stay empty and
+  add no distance.
+- **Known errors:** a jump looks like a step away from the camera. When the net hides the far player's
+  feet, they seem further away.
+
 ## Decisions
 
 **One canonical swing.** After preprocessing, every swing is right-handed, in torso lengths, at 30 FPS.

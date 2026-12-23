@@ -1,0 +1,7 @@
+# How `tmotion court` analyses a match video.
+pose:
+  name: yolo_onnx
+  params: {weights: yolo11n-pose, confidence: 0.3, iou: 0.6}
+
+tracker:
+  name: both_ends

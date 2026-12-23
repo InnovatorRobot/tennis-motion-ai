@@ -46,6 +46,23 @@ class PoseSequence:
 
 
 @dataclass(frozen=True)
+class PlayerTracks:
+    """Several players over a whole video, in pixels. Frames where a player was lost are NaN."""
+
+    keypoints: np.ndarray  # (P, T, 17, 3): x, y, confidence
+    boxes: np.ndarray  # (P, T, 5): x1, y1, x2, y2, score
+
+
+@dataclass(frozen=True)
+class CourtPaths:
+    """Where each player stood, in court metres (see court.py). Unknown positions are NaN."""
+
+    xy: np.ndarray  # (P, T, 2)
+    seen: np.ndarray  # (P, T): True where the player was detected, not filled in
+    fps: float
+
+
+@dataclass(frozen=True)
 class Swing:
     """A cleaned clip in canonical form: right-handed, torso-length units, y up, fixed rate."""
 

@@ -1,0 +1,207 @@
+"""One court video in: both players' positions, statistics and map out."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+from collections.abc import Iterable, Iterator
+from dataclasses import asdict, dataclass
+from itertools import islice
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .config import CourtConfig, DetectionConfig
+from .court import HALF_DOUBLES, HALF_LENGTH, Calibration, CourtError
+from .court_map import heatmap, write_map_video
+from .movement import Movement, summarize, to_paths
+from .pose import POSE_MODELS, PoseModel
+from .schema import CourtPaths, Detections, PlayerTracks
+from .tracking import COURT_TRACKERS
+from .video import read_frames
+
+Box = tuple[int, int, int, int]  # x1, y1, x2, y2
+
+
+@dataclass(frozen=True)
+class Match:
+    paths: CourtPaths
+    stats: list[Movement]
+    files: list[Path]
+
+
+def zoom_areas(c: Calibration, cfg: DetectionConfig) -> list[Box]:
+    """Square parts of the picture that, with the whole picture, show players large enough.
+
+    Pose models shrink every picture to a fixed size, which can leave too little of a player. So
+    this covers the places where players stand with as few areas as it can, smallest player first.
+    """
+    size = np.array(c.size)
+    x = np.linspace(-HALF_DOUBLES - 2.5, HALF_DOUBLES + 2.5, 27)
+    y = np.linspace(-HALF_LENGTH - 4, HALF_LENGTH + 4, 65)
+    ground = np.stack(np.meshgrid(x, y), -1).reshape(-1, 2)
+    feet, height = c.to_image(ground), 1.75 * c.pixels_per_metre(ground)
+    needed = height * cfg.model_size / cfg.player_pixels  # largest area that is good enough
+    ok = ((feet >= 0) & (feet < size)).all(1) & (needed < max(size))
+    feet, height, needed = feet[ok], height[ok], needed[ok]
+    # Room for a stride to each side and a raised arm.
+    low = np.maximum(feet - height[:, None] * [0.5, 1.35], 0)
+    high = np.minimum(feet + height[:, None] * [0.5, 0.15], size)
+    areas, left = [], np.ones(len(feet), bool)
+    while left.any():
+        i = int(np.argmin(np.where(left, needed, np.inf)))
+        side = np.minimum(np.ceil(needed[i]), size)
+        first, last = np.maximum(high[i] - side, 0), np.minimum(low[i], size - side)
+        options = [
+            np.floor(first + (last - first) * [u, v])
+            for u in np.linspace(0, 1, 11)
+            for v in np.linspace(0, 1, 11)
+        ]
+        inside = [left & (low >= o - 1).all(1) & (high <= o + side + 1).all(1) for o in options]
+        best = int(np.argmax([k.sum() for k in inside]))
+        left &= ~inside[best]
+        left[i] = False
+        areas.append(
+            (*options[best].astype(int).tolist(), *(options[best] + side).astype(int).tolist())
+        )
+    return areas
+
+
+def merge(parts: list[Detections], areas: list[Box], size: tuple[int, int]) -> Detections:
+    """Combine what was found in the whole picture and in each area, without duplicates."""
+    boxes, keypoints = [parts[0].boxes], [parts[0].keypoints]
+    for d, (x1, y1, x2, y2) in zip(parts[1:], areas, strict=True):
+        b, k = d.boxes.copy(), d.keypoints.copy()
+        b[:, [0, 2]] += x1
+        b[:, [1, 3]] += y1
+        k[..., 0] += x1
+        k[..., 1] += y1
+        # Someone cut off by the edge of an area, but not of the picture, isn't whole.
+        cut = (
+            ((x1 > 0) & (b[:, 0] < x1 + 2))
+            | ((y1 > 0) & (b[:, 1] < y1 + 2))
+            | ((x2 < size[0]) & (b[:, 2] > x2 - 2))
+            | ((y2 < size[1]) & (b[:, 3] > y2 - 2))
+        )
+        boxes.append(b[~cut])
+        keypoints.append(k[~cut])
+    b, k = np.concatenate(boxes), np.concatenate(keypoints)
+    if not len(b):
+        return Detections.empty()
+    tlwh = np.hstack([b[:, :2], b[:, 2:4] - b[:, :2]]).tolist()
+    keep = np.array(cv2.dnn.NMSBoxes(tlwh, b[:, 4].tolist(), 0.0, 0.5)).reshape(-1).astype(int)
+    return Detections(b[keep], k[keep])
+
+
+def detect_people(
+    frames: Iterable[np.ndarray], model: PoseModel, c: Calibration, cfg: DetectionConfig
+) -> list[Detections]:
+    areas = zoom_areas(c, cfg)
+
+    def views() -> Iterator[np.ndarray]:
+        for f in frames:
+            yield f
+            for x1, y1, x2, y2 in areas:
+                yield f[y1:y2, x1:x2]
+
+    found, n = model.detect(views()), 1 + len(areas)
+    return [merge(found[i : i + n], areas, c.size) for i in range(0, len(found), n)]
+
+
+def _people(video: Path, cfg: CourtConfig, c: Calibration, every: int) -> list[Detections]:
+    """Detections, cached beside the video, because finding people is by far the slowest part."""
+    info = video.stat()
+    spec = [
+        cfg.pose.model_dump(),
+        zoom_areas(c, cfg.detection),
+        every,
+        info.st_size,
+        info.st_mtime_ns,
+    ]
+    key = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+    cache = video.with_suffix(".court.npz")
+    if cache.exists():
+        with np.load(cache) as d:
+            if str(d["key"]) == key:
+                at = np.cumsum(d["count"])[:-1]
+                pairs = zip(np.split(d["boxes"], at), np.split(d["keypoints"], at), strict=True)
+                return [Detections(b, k) for b, k in pairs]
+    found = detect_people(
+        islice(read_frames(video), 0, None, every), POSE_MODELS.build(cfg.pose), c, cfg.detection
+    )
+    if not found:
+        raise ValueError(f"This video has no frames: {video}")
+    np.savez_compressed(
+        cache,
+        key=key,
+        count=[len(d.boxes) for d in found],
+        boxes=np.concatenate([d.boxes for d in found]),
+        keypoints=np.concatenate([d.keypoints for d in found]),
+    )
+    return found
+
+
+def analyze_match(
+    video: Path,
+    cfg: CourtConfig,
+    calibration: Path | None = None,
+    change_ends: list[float] | None = None,
+    map_video: bool = True,
+) -> Match:
+    """Results are written beside the video, as <video>.court.*"""
+    calibration = calibration or video.with_suffix(".court.json")
+    if not calibration.exists():
+        raise CourtError(f"This camera isn't calibrated yet. Run: tmotion calibrate {video}")
+    c = Calibration.load(calibration)
+    cap = cv2.VideoCapture(str(video))
+    if not cap.isOpened():
+        raise ValueError(f"Can't open this video: {video}")
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    cap.release()
+    if size != c.size:
+        raise CourtError(
+            f"The calibration is for {c.size[0]}x{c.size[1]} video, but this one is "
+            f"{size[0]}x{size[1]}. Calibrate this video."
+        )
+    every = max(1, round(fps / cfg.detection.fps))
+    fps /= every
+    tracks = COURT_TRACKERS.build(cfg.tracker).track(_people(video, cfg, c, every), c, fps)
+    tracks = swap_ends(tracks, fps, change_ends or [])
+    paths = to_paths(tracks, c, fps, cfg.positions)
+    stats = summarize(paths, cfg.movement)
+
+    out = {k: video.with_suffix(f".court.{k}") for k in ("csv", "stats.json", "heatmap.png", "mp4")}
+    write_positions(paths, out["csv"])
+    out["stats.json"].write_text(json.dumps([asdict(s) for s in stats], indent=2) + "\n")
+    if not cv2.imwrite(str(out["heatmap.png"]), heatmap(paths)):
+        raise ValueError(f"Can't write {out['heatmap.png']}")
+    if map_video:
+        write_map_video(video, tracks, paths, out["mp4"], every)
+    else:
+        del out["mp4"]
+    return Match(paths, stats, list(out.values()))
+
+
+def swap_ends(tracks: PlayerTracks, fps: float, times: list[float]) -> PlayerTracks:
+    """Tracks belong to an end of the court. Make them belong to a player instead."""
+    t = np.arange(tracks.boxes.shape[1]) / fps
+    odd = (np.searchsorted(sorted(times), t, "right") % 2 == 1)[None, :, None]
+    return PlayerTracks(
+        np.where(odd[..., None], tracks.keypoints[::-1], tracks.keypoints),
+        np.where(odd, tracks.boxes[::-1], tracks.boxes),
+    )
+
+
+def write_positions(paths: CourtPaths, dst: Path) -> None:
+    with dst.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["seconds", "player", "x_m", "y_m", "status"])
+        for t in range(paths.xy.shape[1]):
+            for i, (x, y) in enumerate(paths.xy[:, t]):
+                known = np.isfinite(x)
+                status = ("seen" if paths.seen[i, t] else "filled") if known else "unknown"
+                cells = [f"{x:.2f}", f"{y:.2f}"] if known else ["", ""]
+                w.writerow([f"{t / paths.fps:.3f}", i + 1, *cells, status])
