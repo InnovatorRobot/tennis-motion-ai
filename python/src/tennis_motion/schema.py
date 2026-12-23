@@ -107,3 +107,15 @@ class Clip:
     player: str  # used to keep a player out of both train and test
     expert: bool | None = None
     group: str = ""  # finer label, such as a stroke variant; used for repeatability
+
+
+@dataclass(frozen=True)
+class BallPath:
+    """The ball in the picture, at the frame rate of the video.
+
+    One camera can't tell how high the ball is, so these pixels don't give a place on the court.
+    """
+
+    xy: np.ndarray  # frames x (x, y) in pixels, NaN where unknown
+    seen: np.ndarray  # frames; False where the position is unknown or fills a short gap
+    fps: float

@@ -11,10 +11,12 @@ from scipy.ndimage import gaussian_filter
 
 from .court import HALF_DOUBLES, HALF_LENGTH, LINES
 from .movement import own_side
-from .schema import CourtPaths, PlayerTracks
+from .schema import BallPath, CourtPaths, PlayerTracks
 from .video import read_frames
 
 COLORS = [(40, 150, 255), (255, 190, 70)]  # BGR: orange and blue
+BALL = (90, 255, 230)
+BALL_TRAIL = 0.5  # seconds
 HALF_W, HALF_H = HALF_DOUBLES + 3.5, HALF_LENGTH + 5  # metres shown around the net
 
 
@@ -55,8 +57,24 @@ def draw_players(img: np.ndarray, paths: CourtPaths, t: int, scale: float) -> No
             cv2.putText(img, str(i + 1), label, font, scale / 35, (255, 255, 255), 1, cv2.LINE_AA)
 
 
+def draw_ball(img: np.ndarray, trail: np.ndarray) -> None:
+    """`trail` ends with the position now. Nothing marks the ball while it is unknown."""
+    for p, q in pairwise(trail):
+        if np.isfinite([p, q]).all():
+            a, b = np.round([p, q]).astype(int).tolist()
+            cv2.line(img, a, b, BALL, 2, cv2.LINE_AA)
+    if np.isfinite(trail[-1]).all():
+        cv2.circle(img, trail[-1].round().astype(int).tolist(), 7, BALL, 2, cv2.LINE_AA)
+
+
 def write_map_video(
-    src: Path, tracks: PlayerTracks, paths: CourtPaths, dst: Path, every: int = 1, height: int = 720
+    src: Path,
+    tracks: PlayerTracks,
+    paths: CourtPaths,
+    dst: Path,
+    every: int = 1,
+    ball: BallPath | None = None,
+    height: int = 720,
 ) -> None:
     """The video beside the map. `tracks` must be in the same player order as `paths`.
 
@@ -77,6 +95,8 @@ def write_map_video(
             if np.isfinite(box).all():
                 x1, y1, x2, y2 = (box[:4] * k).round().astype(int).tolist()
                 cv2.rectangle(f, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
+        if ball and i < len(ball.xy):
+            draw_ball(f, ball.xy[max(0, i - round(BALL_TRAIL * ball.fps)) : i + 1] * k)
         m = court.copy()
         draw_players(m, paths, t, scale)
         both = np.hstack([f, m[:height]])

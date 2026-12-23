@@ -54,7 +54,7 @@ uv run tmotion gui
 ```
 
 - **Matches**: import a match video, mark the court, start the analysis and review it: the video in sync with
-  a map from above, heatmaps, distance and speed.
+  the ball, a map from above, heatmaps, distance and speed.
 - **Swings**: import a short video of one stroke and see the skeleton, key moments, measurements and tips.
   Compare two swings side by side, and follow each measurement from day to day.
 
@@ -64,7 +64,8 @@ The earlier app for one swing at a time is still there as `uv run tmotion app`. 
 
 ## Map a match from the command line
 
-Use a fixed, raised camera that sees the whole court. This follows both players of a singles match.
+Use a fixed, raised camera that sees the whole court. This follows both players of a singles
+match and the ball.
 
 ```bash
 uv run tmotion calibrate match.mp4                              # writes a page for marking the court
@@ -81,12 +82,14 @@ uv run tmotion court match.mp4 --change-ends 312 --change-ends 840   # seconds w
 | `match.court.heatmap.png` | Where each player spent time |
 | `match.court.stats.json` | Distance, speed and court zones |
 | `match.court.csv` | Every position in metres, marked as seen, filled in or unknown |
+| `match.court.ball.csv` | The ball in every picture, in pixels, marked in the same way |
 
 Mark at least 4 court points, and preferably 8 or more, so that the calibration can measure its own
 error and correct a curved lens. Calibrate again if the camera moves or zooms.
 
-**This hasn't been tested on real match video yet**, only on simulated cameras and on photos of people
-pasted onto a drawn court. On 4 CPU cores, the search
+**This was only tried on a few short clips from television**, not on amateur video. There, the ball was found
+in 82% of the pictures, and 93% of the reported places were right. See [docs/ball.md](docs/ball.md) for the
+limits of these numbers. On 4 CPU cores, the search
 for players takes a little longer than the video itself, or about 5 times as long without OpenVINO (which
 `--all-extras` installs). The detections are saved, so running it again is quick.
 
@@ -109,7 +112,7 @@ drops to 78.5%, so the app asks for it.
 ## Known limits
 
 - **2D, one front camera.** Turn angles are estimated from how narrow the body looks.
-- **No ball.** THETIS has practice swings at about 18 FPS. Peak hand speed stands in for contact.
+- **No ball in swing analysis.** THETIS has practice swings at about 18 FPS. Peak hand speed stands in for contact.
 - **Not tested on rallies or phone video.**
 - **Phases have no ground truth.** They were only checked by eye on a few dozen frames.
 - **Tips are hints.** All metrics together tell experts from beginners only moderately (AUC 0.73), and
@@ -123,7 +126,7 @@ drops to 78.5%, so the app asks for it.
 | `cpp/` | Plan for the C++ version |
 | `shared/` | The contract that both versions follow, with test cases |
 | `configs/` | One file per experiment |
-| `docs/` | [Architecture](docs/architecture.md) and [how to extend it](docs/extending.md) |
+| `docs/` | [Architecture](docs/architecture.md), [ball tracking](docs/ball.md) and [how to extend it](docs/extending.md) |
 | `data/`, `runs/`, `artifacts/` | Local only, never committed |
 
 ## Licences

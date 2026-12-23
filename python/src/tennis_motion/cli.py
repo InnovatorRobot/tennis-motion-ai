@@ -166,7 +166,9 @@ def court(
     set_: Set = None,
     map_video: Annotated[bool, typer.Option(help="Write the video with the court map")] = True,
 ) -> None:
-    """Follow both players of a singles match, and map where they move."""
+    """Follow both players of a singles match and the ball, and map where the players move."""
+    import numpy as np
+
     from .config import load_court_config
     from .match import analyze_match
 
@@ -177,6 +179,8 @@ def court(
         if s.known:
             print(f"  distance {s.distance:.0f} m, top speed {s.top_speed:.1f} m/s")
             print("  " + ", ".join(f"{k} {v:.0%}" for k, v in s.zones.items()))
+    if m.ball:
+        print(f"Ball: found in {np.isfinite(m.ball.xy[:, 0]).mean():.0%} of the pictures")
     for f in m.files:
         print(f"Wrote {f}")
 
@@ -184,6 +188,7 @@ def court(
 @app.command()
 def components() -> None:
     """List everything that a config can choose from."""
+    from .ball import BALL_DETECTORS
     from .classifiers import CLASSIFIERS
     from .datasets import DATASETS
     from .features import FEATURES
@@ -192,7 +197,8 @@ def components() -> None:
     from .segmentation import SEGMENTERS
     from .tracking import COURT_TRACKERS, TRACKERS
 
-    for r in (DATASETS, POSE_MODELS, TRACKERS, COURT_TRACKERS, SEGMENTERS, FEATURES, CLASSIFIERS):
+    registries = (DATASETS, POSE_MODELS, TRACKERS, COURT_TRACKERS, BALL_DETECTORS, SEGMENTERS)
+    for r in (*registries, FEATURES, CLASSIFIERS):
         print(f"{r.kind:18} {', '.join(r.names())}")
     print(f"{'metrics':18} {', '.join(METRICS)}")
 

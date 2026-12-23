@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..config import find_root, load_court_config
 from ..court import Calibration
 from ..match import Match, analyze_match
+from ..schema import BallPath
 from .items import Item, write_json
 from .jobs import Job, prepare_preview
 
@@ -59,15 +60,17 @@ class Session(Item):
 
     def clear_results(self) -> None:
         super().clear_results()
-        for name in ("video.court.csv", "video.court.stats.json", "video.court.heatmap.png"):
-            (self.folder / name).unlink(missing_ok=True)
+        for name in ("csv", "stats.json", "heatmap.png", "ball.csv"):
+            (self.folder / f"video.court.{name}").unlink(missing_ok=True)
 
 
 def analyze_session(session: Session, job: Job) -> None:
     session.clear_results()
     prepare_preview(session, job)
     cfg = load_court_config(find_root() / "configs" / "court.yaml")
-    progress = job.progress("Finding the players")
+    progress = job.progress(
+        "Finding the players and the ball" if cfg.ball else "Finding the players"
+    )
     m = analyze_match(
         session.video,
         cfg,
@@ -76,10 +79,10 @@ def analyze_session(session: Session, job: Job) -> None:
         progress=progress,
     )
     progress(1.0)  # last chance to cancel
-    write_json(session.results, as_json(m))
+    write_json(session.results, as_json(m, session.calibration.size))
 
 
-def as_json(m: Match) -> dict[str, Any]:
+def as_json(m: Match, size: tuple[int, int]) -> dict[str, Any]:
     players = []
     for s, xy, seen in zip(m.stats, m.paths.xy, m.paths.seen, strict=True):
         known = np.isfinite(xy).all(1)
@@ -96,4 +99,17 @@ def as_json(m: Match) -> dict[str, Any]:
                 },
             }
         )
-    return {"fps": m.paths.fps, "players": players}
+    return {"fps": m.paths.fps, "players": players, "ball": ball_json(m.ball, size)}
+
+
+def ball_json(ball: BallPath | None, size: tuple[int, int]) -> dict[str, Any] | None:
+    """As a share of the picture's width and height, because the preview can be smaller."""
+    if ball is None:
+        return None
+    known = np.isfinite(ball.xy[:, 0])
+    xy = (ball.xy / size).round(4).tolist()
+    return {
+        "fps": ball.fps,
+        "xy": [p if k else None for p, k in zip(xy, known, strict=True)],
+        "found": float(known.mean()),
+    }

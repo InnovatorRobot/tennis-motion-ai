@@ -5,3 +5,7 @@ pose:
 
 tracker:
   name: both_ends
+
+# Needs a camera that stands still. Use `--set ball=null` to leave the ball out.
+ball:
+  name: moving_spots

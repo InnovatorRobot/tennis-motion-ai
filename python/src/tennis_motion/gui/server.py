@@ -31,6 +31,7 @@ from .swings import MAX_SECONDS, SwingItem, analyze_swing, model, tips
 STATIC = Path(__file__).with_name("static")
 DOWNLOADS = {
     "positions.csv": "video.court.csv",
+    "ball.csv": "video.court.ball.csv",
     "stats.json": "video.court.stats.json",
     "heatmap.png": "video.court.heatmap.png",
 }

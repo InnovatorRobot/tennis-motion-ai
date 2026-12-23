@@ -47,6 +47,7 @@ Constructor arguments become the config's `params`.
 | Pose model (RTMPose, ViTPose...) | `pose/` | `PoseModel.detect` |
 | Player tracker | `tracking/` | `PlayerTracker.track` |
 | Tracker for a whole court | `tracking/` | `CourtTracker.track` |
+| Ball detector | `ball/` | `BallDetector.detect` |
 | Phase detection | `segmentation/` | `SwingSegmenter.segment` |
 | Features | `features/` | `FeatureExtractor.__call__` |
 | Classifier or deep model | `classifiers/` | `StrokeClassifier` |

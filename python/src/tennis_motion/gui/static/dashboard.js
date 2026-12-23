@@ -1,6 +1,6 @@
 import { act, api, choice, clock, COLORS, drawCourt, h, HALF_H, HALF_W, sharp } from "./util.js";
 
-const TRAIL = 2; // seconds
+const TRAIL = 2, BALL_TRAIL = .5; // seconds
 
 /** Position at time t, between two measurements. Null when it is unknown. */
 function positionAt(player, fps, t) {
@@ -37,16 +37,18 @@ export async function dashboardView(session, { reload, recalibrate }) {
   const [court, R] = await Promise.all([api("GET", "/court"), api("GET", path + "/results")]);
   const length = R.players[0].xy.length / R.fps;
   const heat = R.players.map((p, i) => heatPicture(p, COLORS[i]));
-  let show = [true, true], mode = "live", frame, last = "";
+  let show = [true, true], showBall = Boolean(R.ball), mode = "live", frame, last = "";
 
   const video = h("video", { src: `/api${path}/preview.mp4`, playsInline: true, muted: true, preload: "auto" });
+  const over = h("canvas", { "aria-hidden": "true" });
+  const film = h("div", { class: "film", style: `--shape:${session.video.size[0] / session.video.size[1]}` }, video, over);
   const map = h("canvas", { id: "map", role: "img", "aria-label": "Court from above" });
   const lanes = h("canvas", { class: "lanes", tabIndex: 0, role: "slider", "aria-label": "Time",
     "aria-valuemin": "0", "aria-valuemax": String(Math.round(length)) });
   const toggle = () => { if (video.paused) video.play(); else video.pause(); };
   const play = h("button", { class: "main", style: "width:92px", onclick: toggle }, "Play");
   const time = h("span", { class: "num" }), where = h("p", { class: "small soft" });
-  video.onclick = toggle;
+  film.onclick = toggle;
   video.onplay = video.onpause = () => { play.textContent = video.paused ? "Play" : "Pause"; };
 
   const seek = t => { video.currentTime = Math.min(Math.max(0, t), Math.max(0, length - .05)); };
@@ -94,6 +96,24 @@ export async function dashboardView(session, { reload, recalibrate }) {
       : lost.length ? `Position unknown now: ${lost.join(" and ")}` : "A ring instead of a dot means an estimated position.";
   }
 
+  /** The ball on the video, with its path in the last half second. Nothing is drawn while it is unknown. */
+  function drawBall(t) {
+    const [c, w, height] = sharp(over), B = R.ball;
+    if (!showBall) return;
+    // The browser shows a frame until the next one starts. The small shift stops rounding from picking the one before.
+    const now = Math.min(B.xy.length - 1, Math.floor(t * B.fps + .01)), first = Math.max(0, now - Math.round(BALL_TRAIL * B.fps));
+    c.strokeStyle = "#e6ff5a"; c.lineWidth = 2; c.lineCap = "round";
+    for (let j = first + 1; j <= now; j++) {
+      const a = B.xy[j - 1], b = B.xy[j];
+      if (!a || !b) continue;
+      c.globalAlpha = .15 + .75 * (j - first) / (now - first);
+      c.beginPath(); c.moveTo(a[0] * w, a[1] * height); c.lineTo(b[0] * w, b[1] * height); c.stroke();
+    }
+    c.globalAlpha = 1;
+    const p = B.xy[now];
+    if (p) { c.beginPath(); c.arc(p[0] * w, p[1] * height, Math.max(6, w / 110), 0, 7); c.stroke(); }
+  }
+
   /** One lane per player: solid where seen, pale where estimated, empty where unknown. */
   function drawLanes(t) {
     const [c, w] = sharp(lanes);
@@ -121,10 +141,10 @@ export async function dashboardView(session, { reload, recalibrate }) {
 
   function update(force) {
     const t = Math.min(video.currentTime, length - 1e-3);
-    const key = [t, map.clientWidth, lanes.clientWidth, devicePixelRatio].join();
+    const key = [t, map.clientWidth, film.clientWidth, lanes.clientWidth, devicePixelRatio].join();
     if (!force && key === last) return;
     last = key;
-    drawMap(t); drawLanes(t);
+    drawBall(t); drawMap(t); drawLanes(t);
     time.textContent = `${clock(t)} / ${clock(length)}`;
     lanes.setAttribute("aria-valuenow", Math.round(t));
     lanes.setAttribute("aria-valuetext", clock(t));
@@ -157,19 +177,22 @@ export async function dashboardView(session, { reload, recalibrate }) {
   return {
     el: h("div", {},
       h("div", { class: "top" }, h("h1", {}, session.name), h("div", { class: "row" },
-        file("positions.csv", "Export positions"), file("stats.json", "Export statistics"), file("heatmap.png", "Export heatmap"),
+        file("positions.csv", "Export positions"), R.ball && file("ball.csv", "Export ball"), file("stats.json", "Export statistics"), file("heatmap.png", "Export heatmap"),
         h("button", { onclick: recalibrate }, "Mark court again"))),
       h("div", { class: "dash" },
-        h("div", {}, video,
+        h("div", {}, film,
           h("div", { class: "play" },
             h("div", { class: "row" }, play, time,
-              choice("Speed", [["0.25x", .25], ["0.5x", .5], ["1x", 1], ["2x", 2]], 1, v => { video.playbackRate = v; })),
+              choice("Speed", [["0.25x", .25], ["0.5x", .5], ["1x", 1], ["2x", 2]], 1, v => { video.playbackRate = v; }),
+              R.ball && h("label", { class: "check" },
+                h("input", { type: "checkbox", checked: true, onchange: e => { showBall = e.target.checked; update(true); } }), "Show ball")),
             lanes, ends)),
         h("div", { class: "side" }, map, where,
           choice("Map", [["Live", "live"], ["Heatmap", "heat"]], "live", v => { mode = v; update(true); }),
           choice("Players", [["Both", 2], ...names.map((n, i) => [n, i])], 2, v => { show = [v !== 1, v !== 0]; update(true); })),
         h("div", { class: "numbers" }, stats,
-          h("p", { class: "small soft" }, "Distance and speed only count the time when the position is known.")))),
+          h("p", { class: "small soft" }, "Distance and speed only count the time when the position is known.",
+            R.ball && ` The ball was found in ${share(R.ball.found)} of the pictures, and isn't drawn in the others.`)))),
     ready: () => { addEventListener("keydown", keys); loop(); },
     leave: () => {
       cancelAnimationFrame(frame);

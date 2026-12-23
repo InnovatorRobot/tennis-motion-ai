@@ -44,6 +44,7 @@ A calibration describes a camera and not an experiment, so it isn't part of the 
 | Follow both players | `CourtTracker` | `PlayerTracks`, near end first |
 | Positions | `movement.to_paths` | `CourtPaths` in metres |
 | Statistics | `movement.summarize` | `Movement` per player |
+| Find the ball | `BallDetector`, then `ball.find_path` | `BallPath` in pixels, for every frame |
 | Pictures | `court_map.py` | Map video and heatmaps |
 
 - **Zoomed areas:** the pose model shrinks pictures to 640 pixels. In a check with pasted photos it found
@@ -56,6 +57,8 @@ A calibration describes a camera and not an experiment, so it isn't part of the 
   add no distance.
 - **Known errors:** a jump looks like a step away from the camera. When the net hides the far player's
   feet, they seem further away.
+
+The ball has its own page: [ball.md](ball.md).
 
 ## Decisions
 
@@ -92,4 +95,6 @@ the same 55 players that set the reference, so treat the selection as provisiona
 - **3D and several cameras:** `Swing.joints` is `(T, 17, 2)`. Going to 3D means a new type for a
   synchronized, calibrated clip and a triangulation stage before preprocessing. CalTennis (CC BY-NC
   4.0, so non-commercial only) comes with calibration and would be the dataset for it.
-- **Ball and racket:** a new detector stage next to the pose model, with its own cache.
+- **Bounces and shots:** corners in the `BallPath` are bounces or hits. At a bounce the ball is on the
+  ground, so `to_court` gives its place.
+- **Racket:** a new detector stage next to the pose model, with its own cache.

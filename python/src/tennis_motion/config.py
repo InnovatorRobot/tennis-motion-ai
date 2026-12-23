@@ -89,6 +89,7 @@ class CourtConfig(Strict):
 
     pose: ComponentSpec
     tracker: ComponentSpec
+    ball: ComponentSpec | None = None  # None leaves the ball out
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     positions: PositionConfig = Field(default_factory=PositionConfig)
     movement: MovementConfig = Field(default_factory=MovementConfig)

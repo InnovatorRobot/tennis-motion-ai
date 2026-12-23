@@ -22,7 +22,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TMOTION_HOME", str(tmp_path))
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "court.yaml").write_text(
-        "pose: {name: fake_rally}\ntracker: {name: both_ends}\n"
+        "pose: {name: fake_rally}\ntracker: {name: both_ends}\nball: {name: moving_spots}\n"
     )
     c = connect(tmp_path / "data")
     yield c
@@ -65,6 +65,8 @@ def test_from_video_to_results(client, session):
     assert r["players"][0]["stats"]["known"] > 0.9
     part = client.get(session + "/preview.mp4", headers={"Range": "bytes=0-9"})
     assert part.status_code == 206  # browsers need this to jump in a video
+    assert len(r["ball"]["xy"]) == 60
+    assert client.get(session + "/files/ball.csv").text.count("unknown") == 60
     got = client.get(session + "/files/positions.csv")
     assert "Final-2026-positions.csv" in got.headers["content-disposition"]
 
@@ -103,7 +105,7 @@ def test_cancel_and_changes_during_an_analysis(client, session, monkeypatch):
     monkeypatch.setattr(test_match.FakeRally, "detect", slow)
     client.post(session + "/analysis")
     assert started.wait(10)
-    assert client.get(session).json()["job"]["step"] == "Finding the players"
+    assert client.get(session).json()["job"]["step"] == "Finding the players and the ball"
     assert client.delete(session).status_code == 409
     client.delete(session + "/analysis")
     go.set()

@@ -264,6 +264,15 @@ def test_command_writes_all_results_and_reuses_the_detections(video):
     assert FakeRally.calls == 1
 
 
+def test_the_ball_can_be_left_out(video):
+    COURT.save(video.with_suffix(".court.json"))
+    args = ["court", str(video), "--set", "pose.name=fake_rally", "--no-map-video"]
+    out = CliRunner().invoke(app, [*args, "--set", "ball=null"])
+    assert out.exit_code == 0, out.output
+    assert "Ball" not in out.output
+    assert not video.with_suffix(".court.ball.csv").exists()
+
+
 def test_a_calibration_for_another_size_is_refused(video):
     c = calibrate({n: (x / 2, y / 2) for n, (x, y) in clicks().items()}, (960, 540))
     c.save(video.with_suffix(".court.json"))
