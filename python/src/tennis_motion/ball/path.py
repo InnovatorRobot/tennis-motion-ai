@@ -7,6 +7,7 @@ pieces that explains the most frames without the ball having to jump.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import pairwise
@@ -77,7 +78,12 @@ def rate(t: list[int], xy: np.ndarray, crowd: np.ndarray, slack: float, brisk: f
     return float((steady * np.minimum(1, speed / brisk) * alone).sum()) * reach
 
 
-def pieces(spots: list[np.ndarray], fps: float, height: int) -> list[Piece]:
+def pieces(
+    spots: list[np.ndarray],
+    fps: float,
+    height: int,
+    progress: Callable[[float], None] | None = None,
+) -> list[Piece]:
     slack = 0.004 * height  # 4 pixels in a picture that is 1080 high
     frame = height * 30 / fps  # speeds are in pixels per frame
     slowest, brisk, fastest = 0.0015 * frame, 0.007 * frame, 0.12 * frame
@@ -87,6 +93,8 @@ def pieces(spots: list[np.ndarray], fps: float, height: int) -> list[Piece]:
     out: list[Piece] = []
     used: set[tuple[int, int, int]] = set()  # frame, and the spots in it and in the next
     for t in range(len(spots) - 2):
+        if progress and t % 30 == 0:
+            progress(t / len(spots))
         a, b, c = spots[t : t + 3]
         if not (len(a) and len(b) and len(c)):
             continue
@@ -166,11 +174,20 @@ def chain(found: list[Piece], fps: float, height: int) -> list[Piece]:
     return out[::-1]
 
 
-def find_path(spots: list[np.ndarray], fps: float, height: int, max_gap: float = 0.2) -> BallPath:
-    """`max_gap` is in seconds. Longer gaps stay empty instead of being guessed."""
+def find_path(
+    spots: list[np.ndarray],
+    fps: float,
+    height: int,
+    max_gap: float = 0.2,
+    progress: Callable[[float], None] | None = None,
+) -> BallPath:
+    """`max_gap` is in seconds. Longer gaps stay empty instead of being guessed.
+
+    `progress` gets the share that is done. It may raise an exception to stop.
+    """
     n = len(spots)
     xy, seen = np.full((n, 2), np.nan), np.zeros(n, bool)
-    for p in chain(pieces(spots, fps, height), fps, height):
+    for p in chain(pieces(spots, fps, height, progress), fps, height):
         xy[p.t], seen[p.t] = p.xy, True
     at = np.flatnonzero(seen)
     for a, b in pairwise(at.tolist()):

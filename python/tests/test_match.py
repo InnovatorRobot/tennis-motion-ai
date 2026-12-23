@@ -11,14 +11,22 @@ from typer.testing import CliRunner
 from tennis_motion import match
 from tennis_motion.calibrate import calibrate
 from tennis_motion.cli import app
-from tennis_motion.config import DetectionConfig, MovementConfig, PositionConfig
+from tennis_motion.config import (
+    CourtConfig,
+    DetectionConfig,
+    MovementConfig,
+    PositionConfig,
+    find_root,
+    load_court_config,
+)
 from tennis_motion.court import ground_position
 from tennis_motion.movement import own_side, summarize, to_paths
 from tennis_motion.pose import POSE_MODELS, PoseModel
-from tennis_motion.schema import CourtPaths, Detections
+from tennis_motion.schema import BallPath, CourtPaths, Detections, PlayerTracks
 from tennis_motion.tracking import BothEndsTracker
 
 FPS = 30.0
+MINIMAL = {"pose": {"name": "fake_rally"}, "tracker": {"name": "both_ends"}}
 COURT = calibrate(clicks(), SIZE)
 # Height and sideways offset in metres of the COCO keypoints of someone standing upright.
 BODY = np.array(
@@ -215,24 +223,51 @@ def test_every_player_is_large_enough_for_the_model(view, detection):
     assert checked > 30
 
 
-def test_joints_are_only_asked_for_people_who_may_be_players():
-    asked = []
+class TwoSteps(PoseModel):
+    """Finds the same people in every picture, and places joints only when asked."""
 
-    class TwoSteps(PoseModel):
-        def detect(self, frames):
-            raise AssertionError("not needed")
+    def __init__(self, *people):
+        self.people, self.asked = frame(people), []
 
-        def find(self, frames):
-            got = frame([(0.0, 13.0), (1.0, -12.0), (30.0, 5.0)])
-            return [Detections(got.boxes, got.keypoints * [1, 1, 0]) for _ in frames]
+    def detect(self, frames):
+        raise AssertionError("not needed")
 
-        def add_joints(self, picture, d):
-            asked.append(len(d.boxes))
-            return d
+    def find(self, frames):
+        got = self.people
+        return [Detections(got.boxes, got.keypoints * [1, 1, 0]) for _ in frames]
 
+    def add_joints(self, picture, d):
+        self.asked.append(len(d.boxes))
+        return Detections(d.boxes, d.keypoints + np.array([0, 0, 0.9]))
+
+
+def test_people_who_cannot_be_players_are_left_out():
     pictures = [np.zeros((SIZE[1], SIZE[0], 3), np.uint8)] * (match.TOGETHER + 1)
-    found = match.detect_people(iter(pictures), TwoSteps(), COURT, DetectionConfig(player_pixels=1))
-    assert asked == [2] * len(pictures) == [len(d.boxes) for d in found]
+    model, cfg = TwoSteps((0.0, 13.0), (1.0, -12.0), (30.0, 5.0)), DetectionConfig(player_pixels=1)
+    found = match.detect_people(iter(pictures), model, COURT, cfg)
+    assert [len(d.boxes) for d in found] == [2] * len(pictures)
+    assert not model.asked  # that waits until it is known who the players are
+
+    model.people.boxes[1, 3] = SIZE[1]  # the picture ends there, so the box doesn't show the feet
+    (d,) = match.detect_people(iter(pictures[:1]), model, COURT, cfg)
+    assert model.asked == [1]
+    order = np.argsort(d.boxes[:, 3])  # the far player first
+    assert (d.keypoints[order][..., 2] > 0).all(1).tolist() == [False, True]
+
+
+def test_joints_are_only_placed_for_the_followed_players():
+    d = frame([(0.0, -12.0), (0.0, 12.0)])
+    boxes = np.repeat(d.boxes[:, None], 3, axis=1)
+    keypoints = np.repeat(d.keypoints[:, None], 3, axis=1) * [1, 1, 0]
+    boxes[1, 1] = keypoints[1, 1] = np.nan  # the far player is lost once
+    keypoints[0, 2, :, 2] = 0.5  # and the near one already has joints once
+    tracks, model = PlayerTracks(keypoints, boxes), TwoSteps((0.0, 0.0))
+    frames = [np.full((4, 4, 3), i, np.uint8) for i in range(7)]
+    passed = list(match.add_joints(frames, model, tracks, every=2))
+    assert [int(f[0, 0, 0]) for f in passed] == list(range(7))
+    assert model.asked == [2, 1, 1]
+    assert not match.no_joints(tracks).any()
+    assert np.isnan(tracks.boxes[1, 1]).all() and tracks.keypoints[0, 2, 0, 2] == 0.5
 
 
 def test_a_head_above_a_banner_is_not_a_small_player():
@@ -317,3 +352,57 @@ def test_a_calibration_for_another_size_is_refused(video):
     c.save(video.with_suffix(".court.json"))
     out = CliRunner().invoke(app, ["court", str(video), "--set", "pose.name=fake_rally"])
     assert "Calibrate this video" in str(out.exception)
+
+
+def test_progress_covers_the_whole_work_and_a_second_run_is_quick(video):
+    COURT.save(video.with_suffix(".court.json"))
+    cfg = load_court_config(find_root() / "configs" / "court.yaml", ["pose.name=fake_rally"])
+    shares, steps = [], []
+    assert not match.is_quick(video, cfg)
+    args = {"map_video": False, "progress": shares.append, "step": steps.append}
+    first = match.analyze_match(video, cfg, **args)
+    assert shares == sorted(shares) and shares[-1] <= 1
+    assert steps[0] == "Finding the players" and steps[-1] == "Finding hits and bounces"
+
+    assert match.is_quick(video, cfg)
+    shares.clear()
+    second = match.analyze_match(video, cfg, change_ends=[0], **args)
+    assert not shares  # nothing slow happened
+    np.testing.assert_array_equal(second.paths.xy[0], first.paths.xy[1])
+
+    calibrate(clicks(noise=2.0), SIZE).save(video.with_suffix(".court.json"))
+    assert not match.is_quick(video, cfg)
+
+
+def test_stopping_keeps_what_was_found(video):
+    COURT.save(video.with_suffix(".court.json"))
+    cfg = load_court_config(find_root() / "configs" / "court.yaml", ["pose.name=fake_rally"])
+
+    def stop(share):
+        if share > match.FIND + 0.05:
+            raise KeyboardInterrupt
+
+    FakeRally.calls = 0
+    with pytest.raises(KeyboardInterrupt):
+        match.analyze_match(video, cfg, map_video=False, progress=stop)
+    match.analyze_match(video, cfg, map_video=False)
+    assert FakeRally.calls == 1
+
+
+def test_saved_events_come_back_the_same(tmp_path):
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"x")
+    saved = match.Saved(video, "events.npz", 1)
+    events = [match.BallEvent("hit", 1.5, 0, np.array([3.0, 4.0]))]
+    ball, tracks = BallPath(np.zeros((0, 2)), np.zeros(0, bool), 30.0), None
+    for found in (events, []):
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(match, "find_events", lambda *_, found=found: found)
+            args = (ball, tracks, 10.0, COURT, CourtConfig.model_validate(MINIMAL), saved, None)
+            match._events(*args)
+            m.setattr(match, "find_events", None)
+            again = match._events(*args)
+        assert [(e.kind, e.seconds, e.end, *e.xy) for e in again] == [
+            (e.kind, e.seconds, e.end, *e.xy) for e in found
+        ]
+        saved.path.unlink()

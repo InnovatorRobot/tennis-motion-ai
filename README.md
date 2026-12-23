@@ -106,8 +106,8 @@ error and correct a curved lens. Calibrate again if the camera moves or zooms.
 
 **This was only tried on a few short clips from television**, not on amateur video. There, the ball was found
 in 82% of the pictures, and 93% of the reported places were right. See [docs/ball.md](docs/ball.md) for the
-limits of these numbers. On 4 CPU cores, the search
-for players takes a little longer than the video itself. The detections are saved, so running it again is quick.
+limits of these numbers. On 4 CPU cores, the analysis takes about 3 to 4 times as long as the video. The slow steps
+are saved, so running it again, for example after a change of ends, takes seconds.
 
 ## Results so far
 

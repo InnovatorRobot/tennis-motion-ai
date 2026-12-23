@@ -7,6 +7,7 @@ series is chosen at once instead of judging each turn alone.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -91,7 +92,13 @@ def _knot(s: np.ndarray, xy: np.ndarray) -> tuple[float, np.ndarray]:
     return best[1], best[2]
 
 
-def find_turns(ball: BallPath, tracks: PlayerTracks, fps: float, c: Calibration) -> list[Turn]:
+def find_turns(
+    ball: BallPath,
+    tracks: PlayerTracks,
+    fps: float,
+    c: Calibration,
+    progress: Callable[[float], None] | None = None,
+) -> list[Turn]:
     """`fps` belongs to `tracks`, whose first player is at the near end."""
     known = np.isfinite(ball.xy[:, 0])
     t, xy = steady_times(ball), ball.xy
@@ -119,6 +126,8 @@ def find_turns(ball: BallPath, tracks: PlayerTracks, fps: float, c: Calibration)
 
     gain, fits = np.zeros(n), {}
     for i in range(3, n - 3):
+        if progress and i % 30 == 0:
+            progress(i / n)
         near = np.flatnonzero(np.abs(t - t[i]) <= window)
         s = t[near] - t[i]
         if (s < 0).sum() < 3 or (s > 0).sum() < 3:
@@ -172,13 +181,18 @@ def _bounce(k: Turn, cfg: RallyConfig) -> float:
 
 
 def find_events(
-    ball: BallPath, tracks: PlayerTracks, fps: float, c: Calibration, cfg: RallyConfig
+    ball: BallPath,
+    tracks: PlayerTracks,
+    fps: float,
+    c: Calibration,
+    cfg: RallyConfig,
+    progress: Callable[[float], None] | None = None,
 ) -> list[BallEvent]:
     """The best series of hits and bounces, in time order.
 
     `tracks` must have the player at the near end first, all the time. `fps` belongs to it.
     """
-    turns = find_turns(ball, tracks, fps, c)
+    turns = find_turns(ball, tracks, fps, c, progress)
     # What came last: the end of the last hit (or 2 at first), and the bounces since then.
     # A path holds pairs of turn and end. The end is -1 for a bounce, and the turn is -1 for a hit
     # that nothing shows, but that must have happened.

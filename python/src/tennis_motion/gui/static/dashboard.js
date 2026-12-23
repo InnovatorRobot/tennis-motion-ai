@@ -1,5 +1,6 @@
 import { act, api, choice, clock, COLORS, drawCourt, h, HALF_H, HALF_W, sharp } from "./util.js";
 
+let resume = null; // where the video was before a change of ends
 const TRAIL = 2, BALL_TRAIL = .5; // seconds
 
 /** Position at time t, between two measurements. Null when it is unknown. */
@@ -177,9 +178,15 @@ export async function dashboardView(session, { reload, recalibrate }) {
     lanes.setAttribute("aria-valuenow", Math.round(t));
     lanes.setAttribute("aria-valuetext", clock(t));
   }
+  if (resume?.[0] === session.id) {
+    const t = resume[1];
+    video.addEventListener("loadedmetadata", () => seek(t), { once: true });
+  }
+  resume = null;
   const loop = () => { update(); frame = requestAnimationFrame(loop); };
 
   const setEnds = times => act(async () => {
+    resume = [session.id, video.currentTime];
     await api("PATCH", path, { change_ends: times().sort((a, b) => a - b) });
     await api("POST", path + "/analysis");
     reload();

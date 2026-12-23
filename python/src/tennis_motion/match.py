@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import inspect
 import json
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field, fields
+from functools import cache
 from itertools import islice
 from pathlib import Path
 from typing import Any
@@ -16,11 +19,11 @@ import numpy as np
 
 from .ball import BALL_DETECTORS, Distinct, find_path
 from .config import ComponentSpec, CourtConfig, DetectionConfig
-from .court import HALF_DOUBLES, HALF_LENGTH, Calibration, CourtError
+from .court import HALF_DOUBLES, HALF_LENGTH, Calibration, CourtError, ground_position
 from .court_map import heatmap, write_map_video
 from .movement import Movement, summarize, to_paths
 from .pose import POSE_MODELS, PoseModel
-from .rally import Bounce, Shot, find_events, find_shots
+from .rally import BallEvent, Bounce, Shot, find_events, find_shots
 from .schema import BallPath, CourtPaths, Detections, PlayerTracks
 from .steady import Watch, moves
 from .tracking import COURT_TRACKERS
@@ -29,6 +32,8 @@ from .viewpoint import Viewpoint, viewpoint
 
 # Share of the expected height. Players bending down were at least 0.54, and a head alone 0.25.
 SMALLEST = 0.45
+# Shares of the time after which the steps end. Measured on clips of 30 and 60 frames per second.
+FIND, FOLLOW, PATH = 0.60, 0.91, 0.97
 TOGETHER = 8  # frames in memory at once, which can be 4K
 Progress = Callable[[float], None]  # gets the share that is done; may raise to stop the work
 Box = tuple[int, int, int, int]  # x1, y1, x2, y2
@@ -112,6 +117,7 @@ def merge(parts: list[Detections], areas: list[Box], size: tuple[int, int]) -> D
 def detect_people(
     frames: Iterable[np.ndarray], model: PoseModel, c: Calibration, cfg: DetectionConfig
 ) -> list[Detections]:
+    """Everyone who may be a player. Models that place joints separately leave them out here."""
     areas = zoom_areas(c, cfg)
     n, out, frames = 1 + len(areas), [], iter(frames)
     while some := list(islice(frames, TOGETHER)):
@@ -120,8 +126,34 @@ def detect_people(
             d = merge(found[k * n : (k + 1) * n], areas, c.size)
             near = may_play(d.boxes, c)
             d = Detections(d.boxes[near], d.keypoints[near])
-            out.append(model.add_joints(f, d))
+            # The box doesn't tell where someone stands when it ends at the edge of the picture.
+            cut = d.boxes[:, 3] >= c.size[1] - 2
+            if cut.any():
+                d.keypoints[cut] = model.add_joints(
+                    f, Detections(d.boxes[cut], d.keypoints[cut])
+                ).keypoints
+            out.append(d)
     return out
+
+
+def no_joints(tracks: PlayerTracks) -> np.ndarray:
+    """(P, T) True where a player was found, but none of the joints."""
+    known = (tracks.keypoints[..., 2] > 0).any(-1)
+    return np.isfinite(tracks.boxes[..., 0]) & ~known
+
+
+def add_joints(
+    frames: Iterable[np.ndarray], model: PoseModel, tracks: PlayerTracks, every: int
+) -> Iterator[np.ndarray]:
+    """Passes frames on, and fills in the joints of the players in `tracks` on the way."""
+    missing = no_joints(tracks)
+    for i, f in enumerate(frames):
+        t = i // every
+        if i % every == 0 and t < missing.shape[1] and missing[:, t].any():
+            p = missing[:, t]
+            d = model.add_joints(f, Detections(tracks.boxes[p, t], tracks.keypoints[p, t]))
+            tracks.keypoints[p, t] = d.keypoints
+        yield f
 
 
 def views(frame: np.ndarray, areas: list[Box]) -> Iterator[np.ndarray]:
@@ -144,63 +176,153 @@ def may_play(boxes: np.ndarray, c: Calibration) -> np.ndarray:
     return near
 
 
-def _key(video: Path, *settings: object) -> str:
-    """Changes when the video or the settings do, so that a cache never gives old results."""
-    info = video.stat()
-    spec = [*settings, info.st_size, info.st_mtime_ns]
-    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+class Saved:
+    """What one step found, in a file beside the video. It is used again while nothing changed."""
+
+    def __init__(self, video: Path, name: str, *settings: object) -> None:
+        info = video.stat()
+        spec = [name, *settings, info.st_size, info.st_mtime_ns]
+        self.key = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+        self.path = video.with_suffix(f".court.{name}")
+
+    def load(self) -> dict[str, np.ndarray] | None:
+        if not self.path.exists():
+            return None
+        with np.load(self.path) as d:
+            return dict(d) if str(d["key"]) == self.key else None
+
+    def exists(self) -> bool:
+        if not self.path.exists():
+            return False
+        with np.load(self.path) as d:
+            return str(d["key"]) == self.key
+
+    def write(self, **arrays: Any) -> None:
+        part = self.path.with_name("part." + self.path.name)  # stopping can't leave half a file
+        np.savez_compressed(part, key=self.key, **arrays)
+        part.replace(self.path)
+
+
+def _code(*parts: Any) -> str:
+    """Changes with the source files of these functions or classes, so new code runs again."""
+    files = sorted({inspect.getfile(p) for p in parts})
+    return hashlib.sha256(b"".join(Path(f).read_bytes() for f in files)).hexdigest()
+
+
+@dataclass(frozen=True)
+class Steps:
+    """The saved results of the slow steps, in order. Each one depends on those before it."""
+
+    people: Saved
+    tracks: Saved
+    spots: Saved
+    ball: Saved
+    events: Saved
+
+    @classmethod
+    def of(cls, video: Path, cfg: CourtConfig, c: Calibration, every: int) -> Steps:
+        spec = [cfg.pose.model_dump(), cfg.detection.model_dump(), asdict(c), every]
+        people = Saved(video, "npz", *spec)
+        code = _code(COURT_TRACKERS.get(cfg.tracker.name), ground_position)
+        tracks = Saved(video, "tracks.npz", people.key, cfg.tracker.model_dump(), code)
+        found = cfg.ball.model_dump() if cfg.ball else None
+        spots = Saved(video, "ball.npz", found)
+        ball = Saved(video, "path.npz", spots.key, _code(find_path))
+        rules = cfg.rallies.model_dump(), _code(find_events, ground_position)
+        events = Saved(video, "events.npz", tracks.key, ball.key, *rules)
+        return cls(people, tracks, spots, ball, events)
+
+
+def is_quick(video: Path, cfg: CourtConfig) -> bool:
+    """Is everything slow done already? Then only the players or their hands can have changed."""
+    path = video.with_suffix(".court.json")
+    if not path.exists():
+        return False
+    steps = Steps.of(video, cfg, Calibration.load(path), _every(video, cfg))
+    needed = [steps.tracks, *([steps.spots, steps.ball, steps.events] if cfg.ball else [])]
+    return all(s.exists() for s in needed)
+
+
+def _every(video: Path, cfg: CourtConfig) -> int:
+    return max(1, round(video_info(video).fps / cfg.detection.fps))
+
+
+def _split(d: dict[str, np.ndarray], *names: str) -> Iterator[tuple[np.ndarray, ...]]:
+    """The arrays per frame, from arrays of all frames together."""
+    at = np.cumsum(d["count"])[:-1]
+    return zip(*(np.split(d[n], at) for n in names), strict=True)
 
 
 def _people(
-    video: Path, cfg: CourtConfig, c: Calibration, every: int, progress: Progress | None
-) -> tuple[list[Detections], dict[str, float] | None]:
-    """Detections, and whether the camera moved.
-
-    Cached beside the video, because finding people is by far the slowest part.
-    """
-    key = _key(video, cfg.pose.model_dump(), zoom_areas(c, cfg.detection), every, "moves")
-    cache = video.with_suffix(".court.npz")
-    if cache.exists():
-        with np.load(cache) as d:
-            if str(d["key"]) == key:
-                at = np.cumsum(d["count"])[:-1]
-                pairs = zip(np.split(d["boxes"], at), np.split(d["keypoints"], at), strict=True)
-                return [Detections(b, k) for b, k in pairs], moves(d["shift"], d["metres"])
+    video: Path,
+    cfg: CourtConfig,
+    c: Calibration,
+    every: int,
+    saved: Saved,
+    model: Callable[[], PoseModel],
+    progress: Progress | None,
+) -> tuple[list[Detections], np.ndarray, np.ndarray]:
+    """Detections, and how far the camera moved in every second."""
+    if d := saved.load():
+        return [Detections(*x) for x in _split(d, "boxes", "keypoints")], d["shift"], d["metres"]
     frames = Watch(read_frames(video, progress), video_info(video).fps, c)
-    model = POSE_MODELS.build(cfg.pose)
-    found = detect_people(islice(frames, 0, None, every), model, c, cfg.detection)
+    found = detect_people(islice(frames, 0, None, every), model(), c, cfg.detection)
     if not found:
         raise ValueError(f"This video has no frames: {video}")
-    np.savez_compressed(
-        cache,
-        key=key,
+    saved.write(
         count=[len(d.boxes) for d in found],
         boxes=np.concatenate([d.boxes for d in found]),
         keypoints=np.concatenate([d.keypoints for d in found]),
         shift=frames.shift,
         metres=frames.metres,
     )
-    return found, moves(np.array(frames.shift), np.array(frames.metres))
+    return found, np.array(frames.shift), np.array(frames.metres)
 
 
-def _ball(video: Path, spec: ComponentSpec, fps: float, progress: Progress | None) -> BallPath:
-    """The spots are cached beside the video. Linking them into a path is quick."""
-    key, cache = _key(video, spec.model_dump()), video.with_suffix(".court.ball.npz")
-    spots = None
-    if cache.exists():
-        with np.load(cache) as d:
-            if str(d["key"]) == key:
-                index, height = d["index"], int(d["height"])
-                spots = np.split(d["xy"], np.cumsum(d["count"])[:-1])
-    if spots is None:
-        frames = Distinct(read_frames(video, progress))
-        spots = BALL_DETECTORS.build(spec).detect(frames, fps)
-        index, height = np.array(frames.index), frames.height
-        count = [len(s) for s in spots]
-        xy = np.concatenate(spots)
-        np.savez_compressed(cache, key=key, index=index, height=height, count=count, xy=xy)
-    path = find_path(spots, fps * len(spots) / len(index), height)
+def _spots(
+    frames: Iterable[np.ndarray], spec: ComponentSpec, fps: float, saved: Saved
+) -> dict[str, Any]:
+    distinct = Distinct(frames)
+    spots = BALL_DETECTORS.build(spec).detect(distinct, fps)
+    d = {
+        "index": np.array(distinct.index),
+        "height": distinct.height,
+        "count": np.array([len(s) for s in spots]),
+        "xy": np.concatenate(spots),
+    }
+    saved.write(**d)
+    return d
+
+
+def _ball(d: dict[str, Any], fps: float, saved: Saved, progress: Progress | None) -> BallPath:
+    if old := saved.load():
+        return BallPath(old["xy"], old["seen"], fps)
+    spots, index = [x for (x,) in _split(d, "xy")], d["index"]
+    path = find_path(spots, fps * len(spots) / len(index), int(d["height"]), progress=progress)
+    saved.write(xy=path.xy[index], seen=path.seen[index])
     return BallPath(path.xy[index], path.seen[index], fps)
+
+
+def _events(
+    ball: BallPath,
+    tracks: PlayerTracks,
+    fps: float,
+    c: Calibration,
+    cfg: CourtConfig,
+    saved: Saved,
+    progress: Progress | None,
+) -> list[BallEvent]:
+    if d := saved.load():
+        rows = zip(d["kind"], d["seconds"], d["end"], d["xy"], strict=True)
+        return [BallEvent(str(k), float(s), int(e), xy) for k, s, e, xy in rows]
+    events = find_events(ball, tracks, fps, c, cfg.rallies, progress)
+    saved.write(
+        kind=np.array([e.kind for e in events], dtype=str),
+        seconds=np.array([e.seconds for e in events], float),
+        end=np.array([e.end for e in events], int),
+        xy=np.array([e.xy for e in events], float).reshape(-1, 2),
+    )
+    return events
 
 
 def _part(progress: Progress | None, start: float, end: float) -> Progress | None:
@@ -216,10 +338,11 @@ def analyze_match(
     map_video: bool = True,
     hands: tuple[str, str] = ("right", "right"),
     progress: Progress | None = None,
+    step: Callable[[str], None] = lambda _: None,
 ) -> Match:
     """Results are written beside the video, as <video>.court.*
 
-    `progress` follows the search for people, which takes nearly all of the time, and for the ball.
+    `progress` gets the share of the whole work, without the pictures, and `step` what comes next.
     """
     calibration = calibration or video.with_suffix(".court.json")
     if not calibration.exists():
@@ -232,16 +355,40 @@ def analyze_match(
             f"The calibration is for {c.size[0]}x{c.size[1]} video, but this one is "
             f"{size[0]}x{size[1]}. Calibrate this video."
         )
-    every = max(1, round(video_fps / cfg.detection.fps))
+    every = _every(video, cfg)
     fps = video_fps / every
-    people_end = 0.9 if cfg.ball else 1.0
-    people, moved = _people(video, cfg, c, every, _part(progress, 0, people_end))
-    by_end = COURT_TRACKERS.build(cfg.tracker).track(people, c, fps)
+    saved = Steps.of(video, cfg, c, every)
+    model = cache(lambda: POSE_MODELS.build(cfg.pose))
+
+    spots = saved.spots.load() if cfg.ball else None
+    if d := saved.tracks.load():
+        by_end, shift, metres = PlayerTracks(d["keypoints"], d["boxes"]), d["shift"], d["metres"]
+    else:
+        step("Finding the players")
+        part = _part(progress, 0, FIND)
+        people, shift, metres = _people(video, cfg, c, every, saved.people, model, part)
+        by_end = COURT_TRACKERS.build(cfg.tracker).track(people, c, fps)
+    joints = no_joints(by_end).any() and not d
+    if joints or (cfg.ball and spots is None):
+        step("Following the players and the ball" if cfg.ball else "Following the players")
+        frames = read_frames(video, _part(progress, FIND, FOLLOW))
+        if joints:
+            frames = add_joints(frames, model(), by_end, every)
+        if cfg.ball and spots is None:
+            spots = _spots(frames, cfg.ball, video_fps, saved.spots)
+        deque(frames, 0)  # reads what is left
+    if not d:
+        arrays = {"keypoints": by_end.keypoints, "boxes": by_end.boxes}
+        saved.tracks.write(**arrays, shift=shift, metres=metres)
+    moved = moves(shift, metres)
     tracks = swap_ends(by_end, fps, change_ends or [])
     paths = to_paths(tracks, c, fps, cfg.positions)
     stats = summarize(paths, cfg.movement)
     shots, bounces = [], []
-    ball = _ball(video, cfg.ball, video_fps, _part(progress, people_end, 1)) if cfg.ball else None
+    ball = None
+    if spots is not None:
+        step("Finding hits and bounces")
+        ball = _ball(spots, video_fps, saved.ball, _part(progress, FOLLOW, PATH))
 
     out = {k: video.with_suffix(f".court.{k}") for k in ("csv", "stats.json", "heatmap.png", "mp4")}
     camera = viewpoint(c)
@@ -252,7 +399,8 @@ def analyze_match(
     if ball:
         out["ball.csv"] = video.with_suffix(".court.ball.csv")
         write_ball(ball, out["ball.csv"])
-        events = find_events(ball, by_end, fps, c, cfg.rallies)
+        part = _part(progress, PATH, 1)
+        events = _events(ball, by_end, fps, c, cfg, saved.events, part)
         shots, bounces = find_shots(events, by_end, paths, c, cfg.rallies, hands, change_ends)
         for name, rows, kind in (("shots", shots, Shot), ("bounces", bounces, Bounce)):
             out[f"{name}.csv"] = video.with_suffix(f".court.{name}.csv")

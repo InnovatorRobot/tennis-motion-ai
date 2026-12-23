@@ -204,7 +204,7 @@ class Items:
         if missing := s.missing():
             messages = {"no video": "Add a video first.", "needs court": "Mark the court first."}
             raise ValueError(messages[missing])
-        self.jobs.start(s, type(self).work)
+        self.jobs.start(s, type(self).work, s.quick())
         return JSONResponse(self.summary(s), 202)
 
     def cancel(self, request: Request) -> Response:

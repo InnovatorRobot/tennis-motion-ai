@@ -36,8 +36,9 @@ Import the original file, not one that was sent through a messaging app, because
 
 ## Computing time
 
-On 4 CPU cores, one minute of 60 fps video takes about 2.5 minutes in 1080p and 6 minutes in 4K. This is
-estimated from clips of 3 and 8 seconds.
+On 4 CPU cores, one minute of 1080p video takes about 5 to 6 minutes in the app, of which one or two make a copy
+that every browser can play. This is estimated from clips of 4 to 15 seconds. 4K takes longer, and wasn't
+measured again since the analysis changed.
 
 ## What was tested
 

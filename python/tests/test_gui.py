@@ -84,6 +84,31 @@ def test_changing_ends_swaps_the_players_without_finding_them_again(client, sess
     assert test_match.FakeRally.calls == calls
 
 
+def test_changing_ends_does_not_wait_for_another_analysis(client, session, video, monkeypatch):
+    client.post(session + "/analysis")
+    wait(client, session)
+    other = "/api/sessions/" + client.post("/api/sessions", json=INFO).json()["id"]
+    client.put(other + "/video?name=b.avi", content=video.read_bytes())
+    client.post(other + "/calibration", json={"points": clicks(), "save": True})
+    started, go = threading.Event(), threading.Event()
+
+    def slow(self, frames):
+        started.set()
+        go.wait(20)
+        raise ValueError("Enough.")
+
+    monkeypatch.setattr(test_match.FakeRally, "detect", slow)
+    client.post(other + "/analysis")
+    try:
+        assert started.wait(20)
+        client.patch(session, json={"change_ends": [1]})
+        client.post(session + "/analysis")
+        assert wait(client, session)["status"] == "ready"
+        assert client.get(other).json()["status"] == "analysing"
+    finally:
+        go.set()
+
+
 def test_marking_the_court_again_removes_old_results(client, session):
     client.post(session + "/analysis")
     wait(client, session)
@@ -105,7 +130,7 @@ def test_cancel_and_changes_during_an_analysis(client, session, monkeypatch):
     monkeypatch.setattr(test_match.FakeRally, "detect", slow)
     client.post(session + "/analysis")
     assert started.wait(10)
-    assert client.get(session).json()["job"]["step"] == "Finding the players and the ball"
+    assert client.get(session).json()["job"]["step"] == "Finding the players"
     assert client.delete(session).status_code == 409
     client.delete(session + "/analysis")
     go.set()

@@ -167,8 +167,8 @@ def find_arm(item: SwingItem, own: float | None) -> tuple[str | None, bool]:
 def analyze_swing(item: SwingItem, job: Job) -> None:
     info = item.info
     item.clear_results()
-    prepare_preview(item, job)
-    progress = job.progress("Finding the player")
+    done = prepare_preview(item, job, 0.5)
+    progress = job.progress("Finding the player", done)
     if trained():
         analyzer = SwingAnalyzer.from_bundle()
     elif info.stroke == "auto":

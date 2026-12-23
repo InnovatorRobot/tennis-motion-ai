@@ -57,8 +57,14 @@ part of such a video.
 | Did the camera move | `steady.py` | When, and what it does to positions |
 | Pictures | `court_map.py` | Map video and heatmaps |
 
-- **Two models:** YOLOX-tiny finds the people. MediaPipe then places the joints, only of those who may be players.
-  Ankles give the position, wrists and shoulders the shots.
+- **Two models:** YOLOX-tiny finds the people, and `both_ends` picks the players from the boxes. MediaPipe then places
+  the joints of those two, while the ball is searched, so the video isn't read once more. Someone at the bottom
+  edge of the picture gets joints earlier, because the box doesn't show the feet. Ankles give the position, wrists
+  and shoulders the shots.
+- **Saved steps:** `Steps` in `match.py` keeps people, tracks, ball spots, the ball's path and events beside the video. Each
+  key covers the settings, the steps before it and, from the tracker on, the source code. If you change the code
+  of a pose model or ball detector, delete `*.court.npz` and `*.court.ball.npz`. A change of ends needs none of
+  the slow steps, so the app runs it at once, also while another match is analysed.
 - **Zoomed areas:** YOLOX-tiny shrinks pictures to 416 pixels. In a check with pasted photos it found every player
   of 24 pixels or more there, and YOLO11n needed 100 of 640. `zoom_areas` covers the court so that players are always
   at least 50 pixels, with about 5 areas in full HD. `player_pixels` and `model_size` belong to the model, so change

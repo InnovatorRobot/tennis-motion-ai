@@ -57,6 +57,9 @@ class Item:
     def results(self) -> Path:
         return self.folder / self.results_name
 
+    def quick(self) -> bool:
+        return False
+
     def clear_results(self) -> None:
         self.results.unlink(missing_ok=True)
 

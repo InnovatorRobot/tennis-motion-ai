@@ -16,9 +16,9 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..config import find_root, load_court_config
+from ..config import CourtConfig, find_root, load_court_config
 from ..court import Calibration
-from ..match import Match, analyze_match
+from ..match import Match, analyze_match, is_quick
 from ..schema import BallPath
 from ..viewpoint import FOOT_ERROR
 from .items import Item, write_json
@@ -60,19 +60,25 @@ class Session(Item):
         self.clear_results()
         c.save(self.calibration_file)
 
+    def quick(self) -> bool:
+        """Will the next analysis take only seconds, because the slow steps are saved?"""
+        return self.preview.exists() and is_quick(self.video, court_config())
+
     def clear_results(self) -> None:
         super().clear_results()
         for name in ("csv", "stats.json", "heatmap.png", "ball.csv", "shots.csv", "bounces.csv"):
             (self.folder / f"video.court.{name}").unlink(missing_ok=True)
 
 
+def court_config() -> CourtConfig:
+    return load_court_config(find_root() / "configs" / "court.yaml")
+
+
 def analyze_session(session: Session, job: Job) -> None:
     session.clear_results()
-    prepare_preview(session, job)
-    cfg = load_court_config(find_root() / "configs" / "court.yaml")
-    progress = job.progress(
-        "Finding the players and the ball" if cfg.ball else "Finding the players"
-    )
+    done = prepare_preview(session, job, 0.25)
+    cfg = court_config()
+    progress = job.progress("Finding the players", done, 0.99)
     m = analyze_match(
         session.video,
         cfg,
@@ -80,6 +86,7 @@ def analyze_session(session: Session, job: Job) -> None:
         map_video=False,
         hands=tuple(p.hand for p in session.info.players),
         progress=progress,
+        step=job.say,
     )
     progress(1.0)  # last chance to cancel
     write_json(session.results, as_json(m, session.calibration.size))

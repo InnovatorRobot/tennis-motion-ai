@@ -44,13 +44,18 @@ class Job:
             "error": self.error,
         }
 
-    def progress(self, step: str) -> Callable[[float], None]:
-        self.step, self.share, self.started = step, 0.0, time.monotonic()
+    def say(self, step: str) -> None:
+        self.step = step
+
+    def progress(self, step: str, start: float = 0.0, end: float = 1.0) -> Callable[[float], None]:
+        """For a part of the job, from `start` to `end`, so that the whole job has one bar."""
+        self.step, self.share = step, start
+        self.started = self.started or time.monotonic()
 
         def update(share: float) -> None:
             if self.stop.is_set():
                 raise Cancelled
-            self.share = share
+            self.share = start + share * (end - start)
 
         return update
 
@@ -62,6 +67,7 @@ class Jobs:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
         self._pool = ThreadPoolExecutor(1, "analysis")
+        self._quick = ThreadPoolExecutor(1, "quick")  # what takes seconds shouldn't wait for hours
         self._lock = threading.Lock()
 
     def get(self, id_: str) -> Job | None:
@@ -71,12 +77,12 @@ class Jobs:
         job = self.get(id_)
         return bool(job and job.active)
 
-    def start(self, item: Item, work: Work) -> None:
+    def start(self, item: Item, work: Work, quick: bool = False) -> None:
         with self._lock:
             if self.active(item.id):
                 return
             job = self._jobs[item.id] = Job()
-        self._pool.submit(self._run, item, job, work)
+        (self._quick if quick else self._pool).submit(self._run, item, job, work)
 
     def cancel(self, id_: str) -> None:
         if job := self.get(id_):
@@ -91,6 +97,7 @@ class Jobs:
         for job in list(self._jobs.values()):
             job.stop.set()
         self._pool.shutdown(cancel_futures=True)
+        self._quick.shutdown(cancel_futures=True)
 
     def _run(self, item: Item, job: Job, work: Work) -> None:
         if job.stop.is_set():
@@ -113,12 +120,14 @@ class Jobs:
             self.forget(item.id)
 
 
-def prepare_preview(item: Item, job: Job) -> None:
+def prepare_preview(item: Item, job: Job, share: float) -> float:
+    """It is about `share` of the whole job. -> how much of the job is done, 0 if it was there."""
     if item.preview.exists():
-        return
+        return 0.0
     part = item.folder / "preview.part.mp4"
     try:
-        write_preview(item.video, part, progress=job.progress("Preparing the video"))
+        write_preview(item.video, part, progress=job.progress("Preparing the video", 0, share))
         part.replace(item.preview)
     finally:
         part.unlink(missing_ok=True)
+    return share

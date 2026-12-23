@@ -118,7 +118,7 @@ function progressView(s, path) {
   return {
     el: h("div", { class: "work" }, h("h1", {}, "Analysing"), step, bar, eta,
       h("div", { class: "row" }, h("button", { onclick: act(() => api("DELETE", path + "/analysis")) }, "Cancel analysis"))),
-    ready: () => { timer = setTimeout(poll, 500); },
+    ready: () => { timer = setTimeout(poll, 250); },
     leave: () => { gone = true; clearTimeout(timer); },
   };
 }
