@@ -129,7 +129,7 @@ drops to 78.5%, so the app asks for it.
 | `cpp/` | Plan for the C++ version |
 | `shared/` | The contract that both versions follow, with test cases |
 | `configs/` | One file per experiment |
-| `docs/` | [Architecture](docs/architecture.md), [ball tracking](docs/ball.md), [shots and bounces](docs/shots.md), [how to film](docs/filming.md) and [how to extend it](docs/extending.md) |
+| `docs/` | [Architecture](docs/architecture.md), [ball tracking](docs/ball.md), [shots and bounces](docs/shots.md), [how to film](docs/filming.md), [licences](docs/licences.md) and [how to extend it](docs/extending.md) |
 | `data/`, `runs/`, `artifacts/` | Local only, never committed |
 
 ## Licences
