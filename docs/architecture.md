@@ -75,7 +75,7 @@ part of such a video.
   |---|---|---|
   | Rally, 1080p at 30 pictures per second | 3.2 | 1.7 |
   | Rally, 1080p at 60 | 3.5 | 1.7 |
-  | Half of it a pause, 1080p at 60 | 2.1 | 1.2 |
+  | Two thirds of it a pause, 1080p at 60 | 2.1 | 1.2 |
   | Rally, 4K at 60 | | 3.2 |
 
   The clips are 5 to 24 seconds long, and times vary by about 15% between runs. The app also makes a copy for the
