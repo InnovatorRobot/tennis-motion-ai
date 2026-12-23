@@ -18,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..calibrate import MIN_POINTS, calibrate
 from ..court import LANDMARKS, LINES, Calibration
@@ -27,7 +27,7 @@ from ..viewpoint import advice, viewpoint
 from .items import Store, video_facts, video_suffix
 from .jobs import Jobs
 from .sessions import Session, analyze_session
-from .swings import MAX_SECONDS, SwingItem, analyze_swing, model, tips
+from .swings import MAX_SECONDS, SwingItem, analyze_swing, model, pose_key, tips, trained
 
 STATIC = Path(__file__).with_name("static")
 DOWNLOADS = {
@@ -64,6 +64,23 @@ class SameOrigin:
                 await JSONResponse({"error": "Not allowed."}, 403)(scope, receive, send)
                 return
         await self.app(scope, receive, send)
+
+
+class Fresh:
+    """Make browsers ask for the newest version. Otherwise they may show results from before a new
+    analysis."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def with_header(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = [*message.get("headers", []), (b"cache-control", b"no-cache")]
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, with_header)
 
 
 def court_lines(c: Calibration) -> list[list[list[float]]]:
@@ -284,7 +301,14 @@ class Swings(Items):
     def summary(self, s: SwingItem) -> dict[str, Any]:
         """Includes the measurements, so that the progress page needs only the list."""
         out, a = super().summary(s), s.analysis()
-        found = {"found": None, "kind": None, "values": {}, "arm_found": None, "arm_sure": True}
+        found = {
+            "found": None,
+            "kind": None,
+            "values": {},
+            "arm_found": None,
+            "arm_sure": True,
+            "pose": None,
+        }
         if a:
             found.update(found=a["stroke"], kind=a["stroke"])
             found.update({k: a[k] for k in found if k in a})
@@ -292,7 +316,9 @@ class Swings(Items):
 
     def details_of(self, s: SwingItem) -> dict[str, Any]:
         out = super().details_of(s)
-        return {**out, "tips": tips(out["values"], out["kind"])}
+        # Expert ranges only fit measurements from the same pose model.
+        fits = not trained() or out["pose"] in (None, pose_key())
+        return {**out, "tips": tips(out["values"], out["kind"]) if fits else []}
 
     def check_video(self, path: Path) -> None:
         super().check_video(path)
@@ -355,6 +381,7 @@ def create_app(folder: Path) -> Starlette:
             # Together these keep other websites and computers away from the user's videos.
             Middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"]),
             Middleware(SameOrigin),
+            Middleware(Fresh),
         ],
         exception_handlers={
             ValidationError: _invalid,

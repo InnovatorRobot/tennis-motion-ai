@@ -130,6 +130,7 @@ class Clip:
     expert: bool | None = None
     group: str = ""  # finer label, such as a stroke variant; used for repeatability
     hands: int | None = None  # 1 or 2 hands on the racket, for backhands
+    hand: str | None = None  # racket hand as it looks in the video, if known: "left" or "right"
 
 
 @dataclass(frozen=True)

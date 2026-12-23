@@ -88,13 +88,14 @@ def load_samples(cfg: ExperimentConfig) -> tuple[list[Sample], dict[str, str]]:
             usable.append((c, swing))
         except SwingError as e:
             skipped[c.id] = str(e)
-    # A player's racket hand never changes, so vote over their clips. Backhands don't vote:
+    # A player's racket hand never changes. If the dataset doesn't know it, vote over the player's
+    # clips. That depends on the pose model and can be wrong. Backhands don't vote:
     # with two hands on the racket, the guess says little.
     votes: dict[str, Counter] = defaultdict(Counter)
     for c, s in usable:
         votes[c.player][s.hand] += 1 if c.stroke != "backhand" else 0
     hand = {p: v.most_common(1)[0][0] for p, v in votes.items()}
-    return [Sample(c, with_hand(s, hand[c.player]), s) for c, s in usable], skipped
+    return [Sample(c, with_hand(s, c.hand or hand[c.player]), s) for c, s in usable], skipped
 
 
 def train_grip(cfg: ExperimentConfig, samples: list[Sample], use: np.ndarray) -> StrokeClassifier:

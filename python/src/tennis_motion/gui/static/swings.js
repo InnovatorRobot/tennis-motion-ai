@@ -12,6 +12,9 @@ const number = (m, v) => v === undefined || v === null ? "Unknown" : v.toFixed(d
 const withUnit = (m, v) => v === undefined ? "Unknown" : number(m, v) + (m.unit === "°" ? "°" : ` ${m.unit}`);
 const range = m => m.low === null ? "Unknown" : `${number(m, m.low)} to ${number(m, m.high)}`;
 
+/** Measured with another pose model than the expert ranges, so they don't fit together. */
+const outdated = (s, model) => Boolean(model.about && s.pose && s.pose !== model.about.pose);
+
 function modelNote(model) {
   if (model.about) return null;
   return h("div", { class: "panel" }, h("p", {}, h("b", {}, "There's no trained model yet. "),
@@ -201,6 +204,7 @@ export async function swingView(s, reload) {
 
   const advice = !found ? h("p", {}, "This swing was analysed by an older version. Analyse it again to get key moments and measurements.")
     : !model.about ? modelNote(model)
+    : outdated(s, model) ? h("div", { class: "panel" }, h("p", {}, "This swing was measured with another pose model than the expert ranges, so the two don't fit together. Analyse it again to compare it and get tips."), again)
     : s.tips.length ? h("div", { class: "side" }, h("h2", {}, "What to work on"), h("ul", { class: "tips" }, s.tips.map(t => h("li", {}, h("b", {}, labels[t.key]), h("br"), t.tip))),
         h("p", { class: "small soft" }, "The wording of these tips is a draft that no coach has checked, and one swing can be a poor example. Look for what comes back in several swings."))
     : h("p", {}, "No tips for this swing. The table below compares each measurement with the experts.");
@@ -216,7 +220,7 @@ export async function swingView(s, reload) {
         h("div", { class: "side" }, askArm, advice, found ? null : h("div", {}, again),
           h("details", { open: !found }, h("summary", {}, "Player, stroke and racket arm"), h("p", { class: "small soft" }, "The racket arm is drawn in yellow. If it's the wrong arm, change it here."), form)),
         h("div", { class: "numbers" },
-          A.moments.length ? h("div", { class: "moments" }, A.moments.map((m, i) => h("button", { onclick: () => ui.go(m.seconds) }, h("img", { src: `/api${path}/moments/${i}`, alt: "" }), m.name))) : null,
+          A.moments.length ? h("div", { class: "moments" }, A.moments.map((m, i) => h("button", { onclick: () => ui.go(m.seconds) }, h("img", { src: `/api${path}/moments/${i}?made=${A.made ?? ""}`, alt: "" }), m.name))) : null,
           found ? h("div", { class: "scroll" }, h("table", { class: "stats" },
             h("thead", {}, h("tr", {}, ["Measurement", "This swing", ...(model.about ? ["Expert range", "Result", "Used for tips"] : [])].map(t => h("th", { scope: "col" }, t)))),
             h("tbody", {}, measured.map(m => h("tr", {}, h("th", { scope: "row" }, m.label), h("td", { class: "num" }, withUnit(m, A.values[m.key])),
@@ -281,6 +285,7 @@ export async function progressPage(wanted) {
     show(who, most);
   }
   function show(who, kind) {
+    const old = measured.filter(s => s.player === who && outdated(s, model)).length;
     const mine = measured.filter(s => s.player === who && kindOf(s) === kind).sort((a, b) => a.date.localeCompare(b.date)), days = [...new Set(mine.map(s => s.date))];
     const order = [...model.kinds[kind]].sort((a, b) => b.used_for_tips - a.used_for_tips);
     const card = m => {
@@ -292,6 +297,7 @@ export async function progressPage(wanted) {
     };
     holder.replaceChildren(
       h("p", {}, `${mine.length} ${kindName(kind).toLowerCase()}${mine.length === 1 ? "" : "s"} on ${days.length} ${days.length === 1 ? "day" : "days"}. Each dot is one swing${days.length > 1 ? ", and the line follows the middle value of each day" : ""}.${model.about ? " The shaded area is where most expert swings are." : ""}`),
+      old ? h("p", {}, `${old} of this player's swings ${old === 1 ? "was" : "were"} measured with another pose model and may not be comparable. Open and analyse ${old === 1 ? "it" : "them"} again.`) : null,
       mine.length < 6 || days.length < 2 ? h("p", { class: "soft" }, "One swing varies a lot from the next. Import a few swings from each day before you read anything into a change.") : null,
       h("div", { class: "cards" }, order.map(card)),
       h("details", {}, h("summary", {}, "Show as a table"), h("div", { class: "scroll" }, h("table", { class: "stats" },

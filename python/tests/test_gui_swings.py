@@ -1,6 +1,7 @@
 import json
 
 import pytest
+import yaml
 from conftest import FakePose
 from test_gui import connect, wait
 
@@ -30,7 +31,9 @@ def test_a_forehand_gets_everything_the_old_app_showed(client, home, trained):
     url, s = add(client, home / "forehand_1_0.avi")
     assert (s["status"], s["found"], s["date"]) == ("ready", "forehand", "2026-12-01")
     assert set(s["values"]) <= set(METRICS)
-    r = client.get(url + "/results").json()
+    answer = client.get(url + "/results")
+    assert answer.headers["cache-control"] == "no-cache"  # or browsers show old results
+    r = answer.json()
     # Resampled from the start of the video, which leaves out the last instant.
     assert len(r["pixels"]) == len(r["speed"]) == 74
     assert [m["name"] for m in r["moments"]] == list(MOMENTS["forehand"])
@@ -147,3 +150,27 @@ def test_a_better_model_changes_the_ranges_of_old_swings(client, home, trained):
     later = client.get("/api/swings/" + s["id"]).json()
     assert later["values"] == s["values"]
     assert later["tips"] != s["tips"]
+
+
+def test_ranges_from_another_pose_model_give_no_tips(client, home, trained):
+    _, s = add(client, home / "forehand_1_0.avi")
+    file = home / "artifacts" / "default" / "reference.json"
+    ref = json.loads(file.read_text())
+    for r in ref["forehand"].values():
+        r.update(low=1e6, high=2e6, usable=True)
+    file.write_text(json.dumps(ref))
+    url = "/api/swings/" + s["id"]
+    assert client.get(url).json()["tips"]
+    config = home / "artifacts" / "default" / "config.yaml"
+    other = yaml.safe_load(config.read_text())
+    other["tracker"]["params"] = {"min_iou": 0.3}
+    config.write_text(yaml.safe_dump(other))
+    assert client.get("/api/model").json()["about"]["pose"] != s["pose"]
+    later = client.get(url).json()
+    assert later["tips"] == [] and later["values"] == s["values"]
+    # Swings from before the pose model was written down are recognized too.
+    results = home / "data" / "swings" / s["id"] / "analysis.json"
+    old = json.loads(results.read_text())
+    del old["pose"]
+    results.write_text(json.dumps(old))
+    assert client.get(url).json()["pose"] == s["pose"]

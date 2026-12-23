@@ -97,15 +97,32 @@ can mislead it, so the evidence of a player's swings is added up. Tested on play
 
 | Swings | 1 | 2 | 3 | 5 | 8 |
 |---|---|---|---|---|---|
-| Right hand found | 93.3% | 97.2% | 98.6% | 99.4% | 99.9% |
-| 95% interval, from resampling the 55 players | 89 to 95% | 95 to 98% | 97 to 99% | 98 to 100% | 99 to 100% |
+| Right hand found, YOLO11 | 94.3% | 97.7% | 99.0% | 99.6% | 99.9% |
+| 95% interval, from resampling the 55 players | 91 to 96% | 96 to 99% | 97 to 100% | 99 to 100% | 100% |
+| Right hand found, MediaPipe | 96.1% | 98.7% | 99.2% | 99.5% | 99.8% |
 
-- **The app asks when it isn't sure.** That happens for 26% of single swings, and the answer is right for
-  98.6% of the others. With three swings it asks in 4%. The user can always choose the arm, and a choice counts
+- **The app asks when it isn't sure.** With YOLO11 that happens for 24% of single swings, and the answer is right
+  for 99% of the others. With three swings it asks in 4%. The user can always choose the arm, and a choice counts
   for the player's later swings.
-- **THETIS doesn't say who is left-handed.** The "right" hand is the one that most clips of a player agree on, so
-  these numbers can be a little too good.
+- **The right answers were checked by eye** for all 55 players, because THETIS doesn't say who is left-handed.
+  They are in `datasets/thetis.py`. An earlier version let each player's clips vote, which was wrong for 4
+  players with MediaPipe and cost 6 points of accuracy.
+- **Two players of THETIS are mixed up:** the serves of p18 and p19 are filed under each other's number. The loader
+  puts them right.
 - **A mirrored video looks like the other hand.** Nothing in a skeleton shows that, so the user has to say it.
+
+## Pose models for swings
+
+`yolo_onnx` finds everyone in a picture. `mediapipe` follows one person: the biggest one in the first picture,
+until they are lost. It suits a video of one swing, not a match.
+
+`mediapipe` runs Google's model files on OpenVINO and doesn't install the `mediapipe` package. That package
+contains code that sends usage reports to Google, and brings a second copy of OpenCV. The steps around the
+models are in `pose/mediapipe.py`. On 40 clips, the joints were typically 1 to 2% of a torso away from the
+package's own output, and it took 9 ms per picture on 4 CPU cores instead of 27.
+
+Expert ranges only fit measurements from the same pose model. The app compares the two and asks for a new
+analysis when they differ.
 
 ## Decisions
 

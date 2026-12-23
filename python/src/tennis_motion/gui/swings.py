@@ -14,6 +14,7 @@ someone looks, so that a better model improves old swings too.
 from __future__ import annotations
 
 import json
+import time
 from datetime import date
 from typing import Any, Literal
 
@@ -75,11 +76,20 @@ class SwingItem(Item):
     def analysis(self) -> dict[str, Any] | None:
         if not self.results.exists():
             return None
-        return json.loads(self.results.read_text(encoding="utf-8"))
+        out = json.loads(self.results.read_text(encoding="utf-8"))
+        kept = [f.stem.removeprefix("pose-") for f in self.folder.glob("pose-*.npz")]
+        if "pose" not in out and len(kept) == 1:  # analysed before this was written down
+            out["pose"] = kept[0]
+        return out
 
 
 def trained() -> bool:
     return (default_bundle() / "config.yaml").exists()
+
+
+def pose_key() -> str:
+    """Which skeletons the trained model learned from. Others give slightly other measurements."""
+    return load_config(default_bundle() / "config.yaml").pose_key
 
 
 def model() -> dict[str, Any]:
@@ -93,6 +103,7 @@ def model() -> dict[str, Any]:
             "accuracy": r["scores"]["accuracy"],
             "clips": r["clips"],
             "players": r["players"],
+            "pose": pose_key(),
         }
     return {
         "about": about,
@@ -185,6 +196,7 @@ def analyze_swing(item: SwingItem, job: Job) -> None:
         cv2.imwrite(str(item.folder / f"moment-{i}.jpg"), picture)
     out = as_json(a)
     arm = other(a.swing.hand) if info.mirrored else a.swing.hand
+    out.update(pose=analyzer.cfg.pose_key, made=time.time())
     write_json(item.results, {**out, "arm_found": arm, "arm_evidence": evidence, "arm_sure": sure})
 
 

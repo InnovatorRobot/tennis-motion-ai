@@ -45,6 +45,19 @@ name: random_forest
 classifier: {name: random_forest}
 ```
 
+### Without YOLO11
+
+Google's MediaPipe Pose does as well for single swings, and its Apache-2.0 licence allows closed-source products.
+These commands train with it and use it in the app:
+
+```bash
+uv run tmotion extract -c ../configs/experiments/mediapipe.yaml
+uv run tmotion run -c ../configs/experiments/mediapipe.yaml
+uv run tmotion promote latest
+```
+
+Swings that were analysed before have to be analysed again, and the app says so. Matches still use YOLO11.
+
 To add your own model, tracker, metric or dataset, see [docs/extending.md](docs/extending.md).
 
 ## The app
@@ -103,11 +116,12 @@ different player splits.
 
 | Experiment | Accuracy | Change from baseline (95% interval) |
 |---|---|---|
-| `baseline` (SVM) | 98.0% | |
-| `no_smoothing` | 97.5% | -0.5 points (-1.5 to +0.4) |
-| `random_forest` | 97.2% | -0.8 points (-1.9 to +0.1) |
-| `logistic_regression` | 97.0% | -1.0 points (-2.0 to +0.0) |
-| `svm_velocity` | 96.9% | -1.0 points (-1.8 to -0.4) |
+| `baseline` (YOLO11 skeletons, SVM) | 98.1% | |
+| `mediapipe` (MediaPipe skeletons) | 98.6% | +0.6 points (-0.7 to +1.7) |
+| `no_smoothing` | 97.7% | -0.4 points (-1.4 to +0.5) |
+| `random_forest` | 97.3% | -0.8 points (-2.1 to +0.2) |
+| `logistic_regression` | 97.4% | -0.7 points (-1.5 to +0.1) |
+| `svm_velocity` | 97.1% | -0.9 points (-1.6 to -0.3) |
 
 These scores need the correct racket hand. If the hand is guessed from a single clip, the baseline
 drops to 78.5%, so the app asks for it.

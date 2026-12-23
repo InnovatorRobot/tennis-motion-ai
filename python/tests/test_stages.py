@@ -3,12 +3,14 @@ import pytest
 from synthetic import BACK, FINISH, PEAK, SIZE, make_keypoints
 
 from tennis_motion.config import PreprocessConfig
+from tennis_motion.datasets import DATASETS
 from tennis_motion.features import JointWindow
 from tennis_motion.feedback import compare_to_reference
 from tennis_motion.feedback.rules import tips
 from tennis_motion.kinematics import MIRROR
 from tennis_motion.metrics import METRICS, compute_metrics
 from tennis_motion.preprocess import to_swing
+from tennis_motion.registry import ComponentSpec
 from tennis_motion.schema import Detections, PoseSequence, SwingError
 from tennis_motion.segmentation import BackhandSweep, ServeSegmenter, SweepSegmenter
 from tennis_motion.tracking import LargestIouTracker
@@ -121,4 +123,20 @@ def test_tips_only_for_usable_metrics_on_the_beginner_side():
         "peak_speed": True,
         "shoulder_turn": False,
         "back_time": False,
+    }
+
+
+def test_thetis_knows_the_racket_hand_and_repairs_two_swapped_players(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMOTION_HOME", str(tmp_path))
+    folder = tmp_path / "data" / "thetis"
+    folder.mkdir(parents=True)
+    names = ["forehand_flat/p18_foreflat_s1.avi", "flat_service/p18_serflat_s1.avi"]
+    names += [n.replace("p18", "p19") for n in names]
+    (folder / "clips.txt").write_text("\n".join(names))
+    clips = {c.id: (c.player, c.hand) for c in DATASETS.build(ComponentSpec(name="thetis")).clips()}
+    assert clips == {
+        "forehand_flat__p18_foreflat_s1": ("p18", "left"),
+        "flat_service__p18_serflat_s1": ("p19", "right"),
+        "forehand_flat__p19_foreflat_s1": ("p19", "right"),
+        "flat_service__p19_serflat_s1": ("p18", "left"),
     }
