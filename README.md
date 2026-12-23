@@ -25,7 +25,7 @@ uv run tmotion download       # THETIS videos, about 1.6 GB
 uv run tmotion extract        # skeletons, about 20 minutes on 2 CPU cores
 uv run tmotion run            # train and evaluate the baseline
 uv run tmotion promote latest # use that model in the app
-uv run tmotion app            # open the web app
+uv run tmotion gui            # open the app in your browser
 ```
 
 ## Experiment
@@ -47,15 +47,20 @@ classifier: {name: random_forest}
 
 To add your own model, tracker, metric or dataset, see [docs/extending.md](docs/extending.md).
 
-## Match screens
+## The app
 
 ```bash
 uv run tmotion gui
 ```
 
-This opens a page in your browser where you import a match video, mark the court, start the analysis and
-review it: the video in sync with a map from above, heatmaps, distance and speed. It runs on this computer
-only, and the videos stay here, in `data/sessions/`. See [docs/gui.md](docs/gui.md).
+- **Matches**: import a match video, mark the court, start the analysis and review it: the video in sync with
+  a map from above, heatmaps, distance and speed.
+- **Swings**: import a short video of one stroke and see the skeleton, key moments, measurements and tips.
+  Compare two swings side by side, and follow each measurement from day to day.
+
+It runs on this computer only, and the videos stay here, in `data/`. Matches work without a trained model.
+The earlier app for one swing at a time is still there as `uv run tmotion app`. See
+[docs/gui.md](docs/gui.md).
 
 ## Map a match from the command line
 

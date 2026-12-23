@@ -11,12 +11,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.error import URLError
 
-import numpy as np
-
-from ..config import find_root, load_court_config
-from ..match import Match, analyze_match
 from ..video import write_preview
-from .sessions import Session, write_json
+from .items import Item
 
 
 class Cancelled(Exception):
@@ -59,6 +55,9 @@ class Job:
         return update
 
 
+Work = Callable[[Any, Job], None]
+
+
 class Jobs:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
@@ -72,12 +71,12 @@ class Jobs:
         job = self.get(id_)
         return bool(job and job.active)
 
-    def start(self, session: Session) -> None:
+    def start(self, item: Item, work: Work) -> None:
         with self._lock:
-            if self.active(session.id):
+            if self.active(item.id):
                 return
-            job = self._jobs[session.id] = Job()
-        self._pool.submit(self._run, session, job)
+            job = self._jobs[item.id] = Job()
+        self._pool.submit(self._run, item, job, work)
 
     def cancel(self, id_: str) -> None:
         if job := self.get(id_):
@@ -93,67 +92,33 @@ class Jobs:
             job.stop.set()
         self._pool.shutdown(cancel_futures=True)
 
-    def _run(self, session: Session, job: Job) -> None:
+    def _run(self, item: Item, job: Job, work: Work) -> None:
         if job.stop.is_set():
             job.state = "cancelled"
             return
         job.state = "running"
         try:
-            analyze(session, job)
+            work(item, job)
         except Cancelled:
             job.state = "cancelled"
         except URLError:
             job.state = "failed"
             job.error = "The pose model couldn't be downloaded. Check the internet connection."
-        except ValueError as e:  # includes CourtError: written for users
+        except ValueError as e:  # includes CourtError and SwingError: written for users
             job.state, job.error = "failed", str(e)
         except Exception as e:
-            logging.exception("Analysis of session %s failed", session.id)
+            logging.exception("Analysis of %s failed", item.folder)
             job.state, job.error = "failed", f"The analysis stopped unexpectedly: {e}"
         else:
-            self.forget(session.id)
+            self.forget(item.id)
 
 
-def analyze(session: Session, job: Job) -> None:
-    video = session.video
-    if not video:
-        raise ValueError("This session has no video.")
-    session.clear_results()
-    if not session.preview.exists():
-        part = session.folder / "preview.part.mp4"
-        try:
-            write_preview(video, part, progress=job.progress("Preparing the video"))
-            part.replace(session.preview)
-        finally:
-            part.unlink(missing_ok=True)
-    cfg = load_court_config(find_root() / "configs" / "court.yaml")
-    progress = job.progress("Finding the players")
-    m = analyze_match(
-        video,
-        cfg,
-        change_ends=session.info.change_ends,
-        map_video=False,
-        progress=progress,
-    )
-    progress(1.0)  # last chance to cancel
-    write_json(session.results, as_json(m))
-
-
-def as_json(m: Match) -> dict[str, Any]:
-    players = []
-    for s, xy, seen in zip(m.stats, m.paths.xy, m.paths.seen, strict=True):
-        known = np.isfinite(xy).all(1)
-        players.append(
-            {
-                "xy": [p if k else None for p, k in zip(xy.round(2).tolist(), known, strict=True)],
-                "seen": seen.astype(int).tolist(),
-                "stats": {
-                    "known": s.known,
-                    "distance": s.distance,
-                    "average_speed": s.average_speed,
-                    "top_speed": s.top_speed,
-                    "zones": s.zones,
-                },
-            }
-        )
-    return {"fps": m.paths.fps, "players": players}
+def prepare_preview(item: Item, job: Job) -> None:
+    if item.preview.exists():
+        return
+    part = item.folder / "preview.part.mp4"
+    try:
+        write_preview(item.video, part, progress=job.progress("Preparing the video"))
+        part.replace(item.preview)
+    finally:
+        part.unlink(missing_ok=True)

@@ -53,14 +53,19 @@ def frame_at(path: Path, seconds: float = 0) -> np.ndarray:
     return frame
 
 
-def extract_pose(path: Path, model: PoseModel, tracker: PlayerTracker) -> PoseSequence:
+def extract_pose(
+    path: Path,
+    model: PoseModel,
+    tracker: PlayerTracker,
+    progress: Callable[[float], None] | None = None,
+) -> PoseSequence:
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise ValueError(f"Can't open this video: {path}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
     cap.release()
-    detections = model.detect(read_frames(path))
+    detections = model.detect(read_frames(path, progress))
     if not detections:
         raise ValueError(f"This video has no frames: {path}")
     return PoseSequence(tracker.track(detections), float(fps), size)

@@ -202,7 +202,7 @@ def gui(
     port: int = 8600,
     browser: Annotated[bool, typer.Option(help="Open the page in your browser")] = True,
 ) -> None:
-    """Start the match screens: import, calibrate, analyse and review a video."""
+    """Start the app: import, analyse and review matches and swings."""
     try:
         import uvicorn  # noqa: F401  (only installed with the gui extra)
 
@@ -214,7 +214,7 @@ def gui(
 
 @app.command(name="app")
 def web_app() -> None:
-    """Start the web app for single swings."""
+    """Start the earlier app, for one swing at a time."""
     page = Path(__file__).with_name("app.py")
     raise SystemExit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(page)]))
 

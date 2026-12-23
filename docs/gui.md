@@ -1,8 +1,9 @@
-# Match screens
+# Browser interface
 
-Start them with `uv run tmotion gui`. Single swings are still in `uv run tmotion app`.
+Start it with `uv run tmotion gui`. **Matches** are long videos from a camera beside the court. **Swings** are
+short videos of one stroke, filmed from the front.
 
-## Screens
+## Match screens
 
 ```
 Sessions            New session           Mark the court             Analysing
@@ -26,6 +27,19 @@ Sessions            New session           Mark the court             Analysing
 Unknown data is always visible: a timeline is empty where a player was lost and pale where the position is
 an estimate, and the map says so.
 
+## Swing screens
+
+- **Swings** lists every swing. Tick two of them to compare, or delete one with all its files.
+- **One swing** shows the skeleton on the video, the racket-hand speed, the four key moments, the
+  measurements and the tips. A wrong stroke or racket arm can be corrected here.
+- **Compare** plays two swings side by side, lined up at peak hand speed, with the difference in each
+  measurement.
+- **Progress** shows each measurement of one player over the days, with the expert range behind it. The line
+  follows the middle value of each day, because one swing says little.
+
+Only forehands have key moments, measurements and tips so far. Without a trained model (see the README), the
+user picks the stroke, and there are no expert ranges or tips.
+
 ## Decisions
 
 **A local web page instead of Streamlit.** Streamlit runs the whole script again on every action. That
@@ -35,11 +49,15 @@ JavaScript without a build step, and the server is Starlette, which Streamlit al
 **On this computer only.** The server listens on `127.0.0.1`, and refuses requests that come from other
 websites. There are no accounts. Putting it on a network needs both logins and a review of the uploads.
 
-**Folders instead of a database.** Each session is a folder in `data/sessions/`, which Git ignores. Its
-status follows from the files in it, so it is right even after a crash. `gui/sessions.py` lists the files.
+**Folders instead of a database.** Each match is a folder in `data/sessions/` and each swing one in
+`data/swings/`, which Git ignores. The status follows from the files, so it is right even after a crash.
+`gui/sessions.py` and `gui/swings.py` list the files, and `gui/items.py` holds what they share.
 
-**Analysis code stays separate.** `gui/` calls `calibrate`, `analyze_match` and `write_preview`, and nothing
-else in the package imports `gui/`.
+**Measurements are stored, judgements aren't.** Expert ranges and tips come from the trained model when
+someone looks. A better model therefore improves old swings too.
+
+**Analysis code stays separate.** `gui/` calls `calibrate`, `analyze_match`, `SwingAnalyzer` and
+`write_preview`, and nothing else in the package imports `gui/`.
 
 **One analysis at a time**, because each one uses every core. The found people are saved, so changing ends
 or trying again after that takes seconds.
@@ -50,5 +68,6 @@ as the analysis, which keeps the map in sync.
 ## Not there yet
 
 - Shots, bounces and a filter by stroke. They need ball tracking first.
-- Swing review and progress between sessions. The racket hand is stored for this, but isn't used yet.
+- Swings taken from a match video by themselves. For now, cut out one swing and import it.
+- Measurements for backhands and serves.
 - The exported files say "Player 1" and "Player 2" instead of the names.

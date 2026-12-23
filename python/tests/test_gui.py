@@ -24,7 +24,7 @@ def client(tmp_path, monkeypatch):
     (tmp_path / "configs" / "court.yaml").write_text(
         "pose: {name: fake_rally}\ntracker: {name: both_ends}\n"
     )
-    c = connect(tmp_path / "sessions")
+    c = connect(tmp_path / "data")
     yield c
     c.app.state.jobs.stop()
 
@@ -121,7 +121,7 @@ def test_a_failed_analysis_explains_itself(client, session, monkeypatch):
 
 
 def test_sessions_survive_a_restart(client, session, tmp_path):
-    again = connect(tmp_path / "sessions")
+    again = connect(tmp_path / "data")
     s = again.get("/api/sessions").json()
     assert [(x["name"], x["status"]) for x in s] == [("Final / 2026", "needs analysis")]
 
@@ -137,7 +137,7 @@ def test_calibration_of_the_same_camera_can_be_reused(client, session, video):
 def test_delete_removes_only_that_session(client, session, tmp_path):
     other = client.post("/api/sessions", json=INFO).json()["id"]
     assert client.delete(session).status_code == 200
-    assert [p.name for p in (tmp_path / "sessions").iterdir()] == [other]
+    assert [p.name for p in (tmp_path / "data" / "sessions").iterdir()] == [other]
 
 
 def test_mistakes_get_a_clear_message(client, session):

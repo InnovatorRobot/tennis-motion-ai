@@ -21,10 +21,12 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..calibrate import MIN_POINTS, calibrate
-from ..court import LANDMARKS, LINES, Calibration, CourtError
+from ..court import LANDMARKS, LINES, Calibration
 from ..video import frame_at
+from .items import Store, video_facts, video_suffix
 from .jobs import Jobs
-from .sessions import Info, Session, Store, video_suffix
+from .sessions import Session, analyze_session
+from .swings import MAX_SECONDS, SwingItem, analyze_swing, model, tips
 
 STATIC = Path(__file__).with_name("static")
 DOWNLOADS = {
@@ -35,7 +37,7 @@ DOWNLOADS = {
 
 
 class Busy(Exception):
-    """The session can't be changed while it is being analysed."""
+    """It can't be changed while it is being analysed."""
 
 
 class PointsBody(BaseModel):
@@ -89,148 +91,230 @@ def describe_calibration(c: Calibration) -> dict[str, Any]:
     }
 
 
-class Api:
+class Items:
+    """What sessions and swings have in common. Subclasses add their own details and routes."""
+
+    prefix: str
+    work: Any  # the analysis; see jobs.Work
+
     def __init__(self, store: Store, jobs: Jobs) -> None:
         self.store, self.jobs = store, jobs
 
-    def session(self, request: Request, change: bool = False) -> Session:
+    def item(self, request: Request, change: bool = False) -> Any:
         s = self.store.get(request.path_params["id"])
         if change and self.jobs.active(s.id):
             raise Busy("Wait until the analysis is finished, or cancel it first.")
         return s
 
-    def summary(self, s: Session) -> dict[str, Any]:
+    def summary(self, s: Any) -> dict[str, Any]:
         """`status` comes from the files, so it is right after a restart too."""
-        job = self.jobs.get(s.id)
-        if job and job.active:
-            status = "analysing"
-        elif not s.video:
-            status = "no video"
-        elif not s.calibration_file.exists():
-            status = "needs court"
-        else:
-            status = "ready" if s.results.exists() else "needs analysis"
-        info = s.info.model_dump()
+        ready = "ready" if s.results.exists() else "needs analysis"
+        status = "analysing" if self.jobs.active(s.id) else s.missing() or ready
+        info = s.info.model_dump(mode="json")
         return {"id": s.id, "created": s.created, "status": status, **info}
 
-    def court(self, request: Request) -> Response:
-        return JSONResponse({"landmarks": LANDMARKS, "lines": LINES, "min_points": MIN_POINTS})
+    def details_of(self, s: Any) -> dict[str, Any]:
+        job = self.jobs.get(s.id)
+        return {
+            **self.summary(s),
+            "video": s.video_facts(),
+            "job": job.as_dict() if job else None,
+        }
 
     def list(self, request: Request) -> Response:
         return JSONResponse([self.summary(s) for s in self.store.all()])
 
     async def create(self, request: Request) -> Response:
-        s = self.store.create(Info.model_validate(await request.json()))
-        return JSONResponse(self.summary(s), 201)
+        info = self.store.kind.schema.model_validate(await request.json())
+        return JSONResponse(self.summary(self.store.create(info)), 201)
 
     def details(self, request: Request) -> Response:
-        s = self.session(request)
-        job, c, video = self.jobs.get(s.id), s.calibration, s.video_facts()
-        others = [
-            {"id": o.id, "name": o.info.name}
-            for o in self.store.all()
-            if o.id != s.id and video and (k := o.calibration) and [*k.size] == video["size"]
-        ]
-        return JSONResponse(
-            {
-                **self.summary(s),
-                "video": video,
-                "calibration": describe_calibration(c) if c else None,
-                "same_size": others,
-                "job": job.as_dict() if job else None,
-            }
-        )
+        return JSONResponse(self.details_of(self.item(request)))
 
     async def edit(self, request: Request) -> Response:
-        s = self.session(request, change=True)
-        s.write(Info.model_validate({**s.info.model_dump(), **await request.json()}))
+        s = self.item(request, change=True)
+        old = s.info.model_dump(mode="json")
+        s.write(self.store.kind.schema.model_validate({**old, **await request.json()}))
         return JSONResponse(self.summary(s))
 
     def delete(self, request: Request) -> Response:
-        s = self.session(request, change=True)
+        s = self.item(request, change=True)
         self.store.delete(s.id)
         self.jobs.forget(s.id)
         return JSONResponse({})
 
+    def check_video(self, path: Path) -> None:
+        try:
+            frame_at(path)
+        except ValueError:
+            raise ValueError("This video can't be opened. Try exporting it as mp4.") from None
+
     async def upload(self, request: Request) -> Response:
-        s = self.session(request, change=True)
+        s = self.item(request, change=True)
         if s.video:
-            raise CourtError("This session already has a video. Make a new session.")
+            raise ValueError("This already has a video. Make a new one instead.")
         suffix = video_suffix(request.query_params.get("name", ""))
         part = s.folder / f"upload{suffix}"
         try:
             with part.open("wb") as f:
                 async for chunk in request.stream():
                     f.write(chunk)
-            try:
-                await run_in_threadpool(frame_at, part)
-            except ValueError:
-                raise CourtError("This video can't be opened. Try exporting it as mp4.") from None
+            await run_in_threadpool(self.check_video, part)
             part.replace(s.folder / f"video{suffix}")
         finally:
             part.unlink(missing_ok=True)
         return JSONResponse(self.summary(s))
 
     def frame(self, request: Request) -> Response:
-        s = self.session(request)
+        s = self.item(request)
         if not s.video:
-            raise CourtError("This session has no video.")
+            raise KeyError("There's no video yet.")
         frame = frame_at(s.video, max(0.0, float(request.query_params.get("at", 0))))
         ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
         if not ok:
-            raise CourtError("This picture can't be shown.")
+            raise ValueError("This picture can't be shown.")
         return Response(jpg.tobytes(), media_type="image/jpeg")
+
+    def analyse(self, request: Request) -> Response:
+        s = self.item(request, change=True)
+        if missing := s.missing():
+            messages = {"no video": "Add a video first.", "needs court": "Mark the court first."}
+            raise ValueError(messages[missing])
+        self.jobs.start(s, type(self).work)
+        return JSONResponse(self.summary(s), 202)
+
+    def cancel(self, request: Request) -> Response:
+        self.jobs.cancel(self.item(request).id)
+        return JSONResponse({})
+
+    def results(self, request: Request) -> Response:
+        s = self.item(request)
+        if not s.results.exists():
+            raise KeyError("There are no results yet.")
+        return FileResponse(s.results, media_type="application/json")
+
+    def preview(self, request: Request) -> Response:
+        s = self.item(request)
+        if not s.preview.exists():
+            raise KeyError("There are no results yet.")
+        return FileResponse(s.preview, media_type="video/mp4")
+
+    def routes(self) -> list[Route]:
+        one = self.prefix + "/{id}"
+        return [
+            Route(self.prefix, self.list),
+            Route(self.prefix, self.create, methods=["POST"]),
+            Route(one, self.details),
+            Route(one, self.edit, methods=["PATCH"]),
+            Route(one, self.delete, methods=["DELETE"]),
+            Route(one + "/video", self.upload, methods=["PUT"]),
+            Route(one + "/frame", self.frame),
+            Route(one + "/analysis", self.analyse, methods=["POST"]),
+            Route(one + "/analysis", self.cancel, methods=["DELETE"]),
+            Route(one + "/results", self.results),
+            Route(one + "/preview.mp4", self.preview),
+        ]
+
+
+class Sessions(Items):
+    prefix, work = "/api/sessions", analyze_session
+
+    def court(self, request: Request) -> Response:
+        return JSONResponse({"landmarks": LANDMARKS, "lines": LINES, "min_points": MIN_POINTS})
+
+    def details_of(self, s: Session) -> dict[str, Any]:
+        out, c = super().details_of(s), s.calibration
+        video = out["video"]
+        others = [
+            {"id": o.id, "name": o.info.name}
+            for o in self.store.all()
+            if o.id != s.id and video and (k := o.calibration) and [*k.size] == video["size"]
+        ]
+        return {**out, "calibration": describe_calibration(c) if c else None, "same_size": others}
 
     async def fit(self, request: Request) -> Response:
         """Fit the clicked points, and keep the result only when asked to."""
-        s = self.session(request, change=True)
+        s = self.item(request, change=True)
         body = PointsBody.model_validate(await request.json())
         video = await run_in_threadpool(s.video_facts)
         if not video:
-            raise CourtError("This session has no video.")
+            raise ValueError("Add a video first.")
         c = await run_in_threadpool(calibrate, body.points, tuple(video["size"]))
         if body.save:
             s.set_calibration(c)
         return JSONResponse(describe_calibration(c))
 
     async def copy_calibration(self, request: Request) -> Response:
-        s = self.session(request, change=True)
+        s = self.item(request, change=True)
         c = self.store.get(str((await request.json()).get("from"))).calibration
         video = s.video_facts()
         if not c or not video or [*c.size] != video["size"]:
-            raise CourtError("That court doesn't fit this video. Mark the court instead.")
+            raise ValueError("That court doesn't fit this video. Mark the court instead.")
         s.set_calibration(c)
         return JSONResponse(describe_calibration(c))
 
-    def analyse(self, request: Request) -> Response:
-        s = self.session(request, change=True)
-        if not s.calibration_file.exists():
-            raise CourtError("Mark the court first.")
-        self.jobs.start(s)
-        return JSONResponse(self.summary(s), 202)
-
-    def cancel(self, request: Request) -> Response:
-        self.jobs.cancel(self.session(request).id)
-        return JSONResponse({})
-
-    def results(self, request: Request) -> Response:
-        s = self.session(request)
-        if not s.results.exists():
-            raise KeyError("This session has no results yet.")
-        return FileResponse(s.results, media_type="application/json")
-
-    def preview(self, request: Request) -> Response:
-        s = self.session(request)
-        if not s.preview.exists():
-            raise KeyError("This session has no results yet.")
-        return FileResponse(s.preview, media_type="video/mp4")
-
     def download(self, request: Request) -> Response:
-        s, name = self.session(request), request.path_params["name"]
+        s, name = self.item(request), request.path_params["name"]
         if name not in DOWNLOADS or not (s.folder / DOWNLOADS[name]).exists():
             raise KeyError("This file doesn't exist.")
         title = re.sub(r"[^\w-]+", "-", s.info.name).strip("-") or "session"
         return FileResponse(s.folder / DOWNLOADS[name], filename=f"{title}-{name}")
+
+    def routes(self) -> list[Route]:
+        one = self.prefix + "/{id}"
+        return [
+            *super().routes(),
+            Route("/api/court", self.court),
+            Route(one + "/calibration", self.fit, methods=["POST"]),
+            Route(one + "/calibration/copy", self.copy_calibration, methods=["POST"]),
+            Route(one + "/files/{name}", self.download),
+        ]
+
+
+class Swings(Items):
+    prefix, work = "/api/swings", analyze_swing
+
+    def summary(self, s: SwingItem) -> dict[str, Any]:
+        """Includes the measurements, so that the progress page needs only the list."""
+        out, a = super().summary(s), s.analysis()
+        found = {"found": a["stroke"], "values": a["values"]} if a else {}
+        return {**out, "found": None, "values": {}, **found}
+
+    def details_of(self, s: SwingItem) -> dict[str, Any]:
+        out = super().details_of(s)
+        return {**out, "tips": tips(out["values"])}
+
+    def check_video(self, path: Path) -> None:
+        super().check_video(path)
+        if video_facts(path)["seconds"] > MAX_SECONDS:
+            raise ValueError(
+                f"This video is longer than {MAX_SECONDS} seconds. Cut out one swing first, or "
+                "import the video as a match."
+            )
+
+    async def edit(self, request: Request) -> Response:
+        """Another arm or stroke needs a new analysis. Another name or date doesn't."""
+        s = self.item(request, change=True)
+        before = s.info
+        response = await super().edit(request)
+        if (before.hand, before.stroke) == (s.info.hand, s.info.stroke):
+            return response
+        s.clear_results()
+        return JSONResponse(self.summary(s))
+
+    def model(self, request: Request) -> Response:
+        return JSONResponse(model())
+
+    def moment(self, request: Request) -> Response:
+        path = self.item(request).folder / f"moment-{request.path_params['n']}.jpg"
+        if not path.exists():
+            raise KeyError("This picture doesn't exist.")
+        return FileResponse(path)
+
+    def routes(self) -> list[Route]:
+        one = self.prefix + "/{id}"
+        extra = [Route("/api/model", self.model), Route(one + "/moments/{n:int}", self.moment)]
+        return [*super().routes(), *extra]
 
 
 def _error(status: int):
@@ -248,26 +332,13 @@ def _invalid(request: Request, e: Exception) -> Response:
 
 
 def create_app(folder: Path) -> Starlette:
-    api = Api(Store(folder), Jobs())
-    one = "/api/sessions/{id}"
+    """`folder` holds everything the user imports, in sessions/ and swings/."""
+    jobs = Jobs()
     app = Starlette(
         routes=[
             Route("/", lambda _: FileResponse(STATIC / "index.html")),
-            Route("/api/court", api.court),
-            Route("/api/sessions", api.list),
-            Route("/api/sessions", api.create, methods=["POST"]),
-            Route(one, api.details),
-            Route(one, api.edit, methods=["PATCH"]),
-            Route(one, api.delete, methods=["DELETE"]),
-            Route(one + "/video", api.upload, methods=["PUT"]),
-            Route(one + "/frame", api.frame),
-            Route(one + "/calibration", api.fit, methods=["POST"]),
-            Route(one + "/calibration/copy", api.copy_calibration, methods=["POST"]),
-            Route(one + "/analysis", api.analyse, methods=["POST"]),
-            Route(one + "/analysis", api.cancel, methods=["DELETE"]),
-            Route(one + "/results", api.results),
-            Route(one + "/preview.mp4", api.preview),
-            Route(one + "/files/{name}", api.download),
+            *Sessions(Store(folder / "sessions", Session), jobs).routes(),
+            *Swings(Store(folder / "swings", SwingItem), jobs).routes(),
             Mount("/static", StaticFiles(directory=STATIC)),
         ],
         middleware=[
@@ -282,5 +353,5 @@ def create_app(folder: Path) -> Starlette:
             ValueError: _error(400),
         },
     )
-    app.state.jobs = api.jobs
+    app.state.jobs = jobs
     return app

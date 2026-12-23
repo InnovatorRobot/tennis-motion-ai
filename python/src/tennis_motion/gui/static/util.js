@@ -74,3 +74,32 @@ export function drawCourt(c, w, lines) {
   line([-6.4, 0], [6.4, 0]);
   return [at, s];
 }
+
+/** A calendar day such as 2026-12-23, without shifting it to another time zone. */
+export const plainDate = d => new Date(d + "T00:00").toLocaleDateString(undefined, { dateStyle: "medium" });
+
+/** A row of buttons of which one is on. */
+export function choice(name, options, first, set) {
+  const buttons = options.map(([text, value]) => h("button", { type: "button", "aria-pressed": String(value === first), onclick: e => {
+    buttons.forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
+    set(value);
+  } }, text));
+  return h("div", { class: "choice", role: "group", "aria-label": name }, buttons);
+}
+
+/** `path` is a session or a swing. */
+export function upload(path, file, progress) {
+  return new Promise((ok, fail) => { // fetch can't report upload progress
+    const x = new XMLHttpRequest();
+    x.open("PUT", `/api${path}/video?name=${encodeURIComponent(file.name)}`);
+    x.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total); };
+    x.onerror = () => fail(Error("The import was interrupted."));
+    x.onload = () => {
+      if (x.status < 300) return ok();
+      let message = "The import failed.";
+      try { message = JSON.parse(x.response).error; } catch { /* keep the general message */ }
+      fail(Error(message));
+    };
+    x.send(file);
+  });
+}

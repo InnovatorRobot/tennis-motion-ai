@@ -1,4 +1,4 @@
-import { act, api, clock, COLORS, drawCourt, h, HALF_H, HALF_W, sharp } from "./util.js";
+import { act, api, choice, clock, COLORS, drawCourt, h, HALF_H, HALF_W, sharp } from "./util.js";
 
 const TRAIL = 2; // seconds
 
@@ -131,14 +131,6 @@ export async function dashboardView(session, { reload, recalibrate }) {
   }
   const loop = () => { update(); frame = requestAnimationFrame(loop); };
 
-  function choice(name, options, first, set) {
-    const buttons = options.map(([text, value]) => h("button", { "aria-pressed": String(value === first), onclick: e => {
-      buttons.forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
-      set(value); update(true);
-    } }, text));
-    return h("div", { class: "choice", role: "group", "aria-label": name }, buttons);
-  }
-
   const setEnds = times => act(async () => {
     await api("PATCH", path, { change_ends: times().sort((a, b) => a - b) });
     await api("POST", path + "/analysis");
@@ -174,8 +166,8 @@ export async function dashboardView(session, { reload, recalibrate }) {
               choice("Speed", [["0.25x", .25], ["0.5x", .5], ["1x", 1], ["2x", 2]], 1, v => { video.playbackRate = v; })),
             lanes, ends)),
         h("div", { class: "side" }, map, where,
-          choice("Map", [["Live", "live"], ["Heatmap", "heat"]], "live", v => { mode = v; }),
-          choice("Players", [["Both", 2], ...names.map((n, i) => [n, i])], 2, v => { show = [v !== 1, v !== 0]; })),
+          choice("Map", [["Live", "live"], ["Heatmap", "heat"]], "live", v => { mode = v; update(true); }),
+          choice("Players", [["Both", 2], ...names.map((n, i) => [n, i])], 2, v => { show = [v !== 1, v !== 0]; update(true); })),
         h("div", { class: "numbers" }, stats,
           h("p", { class: "small soft" }, "Distance and speed only count the time when the position is known.")))),
     ready: () => { addEventListener("keydown", keys); loop(); },

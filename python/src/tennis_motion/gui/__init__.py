@@ -14,7 +14,7 @@ __all__ = ["create_app", "serve"]
 def serve(port: int, browser: bool = True) -> None:
     import uvicorn
 
-    app = create_app(find_root() / "data" / "sessions")
+    app = create_app(find_root() / "data")
     url = f"http://127.0.0.1:{port}"
     print(f"Tennis Motion AI is at {url}. Press Ctrl+C to stop.")
     if browser:
