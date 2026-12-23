@@ -8,8 +8,9 @@ points on them. The points also tell where to look in the next frame.
 from __future__ import annotations
 
 import os
+import threading
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import cv2
@@ -69,19 +70,24 @@ def refine(points: np.ndarray, heat: np.ndarray) -> np.ndarray:
 class MediaPipePose(PoseModel):
     """Returns at most one person per frame: the biggest one at first, then the same one."""
 
-    def __init__(self, weights: str = "pose_landmarker_full", confidence: float = 0.5) -> None:
+    def __init__(
+        self,
+        weights: str = "pose_landmarker_full",
+        confidence: float = 0.5,
+        hint: str = "LATENCY",  # or THROUGHPUT, when several threads call it at once
+    ) -> None:
         self.confidence, self.anchors = confidence, anchors()
-        self.find, self.read = self.load(weights)
+        self.search, self.read = self.load(weights, hint)
 
     @staticmethod
-    def load(weights: str):
+    def load(weights: str, hint: str) -> list[Callable]:
         # OpenVINO reports every import to its makers unless this is set.
         os.environ.setdefault("OPENVINO_TELEMETRY_OPTOUT", "1")
         try:
             import openvino
         except ImportError:
             raise RuntimeError(
-                "The MediaPipe pose model needs OpenVINO. Install it with: uv sync --all-extras"
+                "The MediaPipe pose model needs OpenVINO. Install it with: uv sync"
             ) from None
         bundle = Path(weights) if weights.endswith(".task") else fetch_weights(weights)
         folder = bundle.with_suffix("")
@@ -91,8 +97,20 @@ class MediaPipePose(PoseModel):
                 with zipfile.ZipFile(bundle) as z:
                     z.extract(name, folder)
             model = core.read_model(str(folder / name))
-            nets.append(core.compile_model(model, "CPU", {"PERFORMANCE_HINT": "LATENCY"}))
-        return nets
+            nets.append(core.compile_model(model, "CPU", {"PERFORMANCE_HINT": hint}))
+
+        def per_thread(net) -> Callable:
+            """A request can't be used by two threads at once."""
+            own = threading.local()
+
+            def run(inputs):
+                if not hasattr(own, "request"):
+                    own.request = net.create_infer_request()
+                return own.request.infer(inputs)
+
+            return run
+
+        return [per_thread(n) for n in nets]
 
     def detect(self, frames: Iterable[np.ndarray]) -> list[Detections]:
         out, body = [], None
@@ -125,7 +143,7 @@ class MediaPipePose(PoseModel):
         canvas = np.zeros((FIND, FIND, 3), np.uint8)
         canvas[top : top + size[1], left : left + size[0]] = small
         x = canvas[None, ..., ::-1].astype(np.float32) / 127.5 - 1
-        result = self.find([x])
+        result = self.search([x])
         raw, score = result[0][0], sigmoid(result[1][0, :, 0])
         good = np.flatnonzero(score > self.confidence)
         if not len(good):
@@ -138,6 +156,15 @@ class MediaPipePose(PoseModel):
         same &= np.abs(reach - reach[best]) < 0.3 * reach[best]
         hips, edge = np.average(at[same], axis=0, weights=score[good][same])
         return (hips - [left, top]) / s, (edge - [left, top]) / s
+
+    def around(self, frame: np.ndarray, center: np.ndarray, edge: np.ndarray) -> np.ndarray | None:
+        """-> (17, 3) joints of the person at a rough place. None if nobody is seen there."""
+        points = self.points(frame, center, edge)
+        if points is None:
+            return None
+        # Now the hips are known, so look again with a crop that fits.
+        better = self.points(frame, points[CENTER, :2], points[EDGE, :2])
+        return (points if better is None else better)[COCO].astype(np.float32)
 
     def points(self, frame: np.ndarray, center: np.ndarray, edge: np.ndarray) -> np.ndarray | None:
         """-> (35, 3) x, y in pixels and visibility, or None if nobody is there."""

@@ -31,7 +31,7 @@ twice the possible error. Service boxes aren't checked, so a serve that is long 
 | Bounces | 19 | 15 | 1 |
 | Hits | 25 | 24 | 1 |
 
-Of the 19 correct hits that got a stroke name, 18 names were right. Five others got no name. **These numbers
+Of the 18 correct hits that got a stroke name, 17 names were right. Six others got no name. **These numbers
 are optimistic**: the rules were made while looking at the same clips. Nobody measured where the balls really
 landed, so the error on the map is only known from simulation.
 

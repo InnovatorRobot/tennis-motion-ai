@@ -71,9 +71,9 @@ class ExperimentConfig(Strict):
 
 class DetectionConfig(Strict):
     fps: float = 10.0  # pictures analysed per second of video; enough for running players
-    # YOLO11n-pose found all test players at 100 pixels, about half at 76 and none at 48.
-    player_pixels: float = 110.0  # smallest player height in the model's input
-    model_size: int = 640  # the pose model's input size
+    # These two belong to the model that finds people. The defaults fit YOLOX-tiny.
+    player_pixels: float = 50.0  # smallest player height in the model's input
+    model_size: int = 416  # the width and height of the model's input
 
 
 class PositionConfig(Strict):

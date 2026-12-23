@@ -90,6 +90,13 @@ def test_someone_cut_off_by_the_picture_has_no_position():
     assert np.isnan(ground_position(kp, box, COURT)).all()
 
 
+def test_guessed_ankles_do_not_place_someone_who_is_cut_off():
+    box, kp = person((1.0, -12.0))
+    box[1], box[3] = SIZE[1] - 0.6 * (box[3] - box[1]), SIZE[1]  # legs below the picture
+    kp[15:, 1] = SIZE[1] - 5
+    assert np.isnan(ground_position(kp, box, COURT)).all()
+
+
 @pytest.mark.parametrize("seed", range(3))
 def test_both_players_are_followed_among_bystanders(seed):
     truth = rally()
@@ -180,9 +187,12 @@ def test_own_side_turns_the_far_player_around():
     )
 
 
+@pytest.mark.parametrize(
+    "detection", [DetectionConfig(), DetectionConfig(player_pixels=110, model_size=640)]
+)
 @pytest.mark.parametrize("view", [{}, {"at": (-16.0, 3.0, 6.0), "f": 900.0}], ids=["end", "side"])
-def test_every_player_is_large_enough_for_the_model(view):
-    c, cfg = calibrate(clicks(**view), SIZE), DetectionConfig()
+def test_every_player_is_large_enough_for_the_model(view, detection):
+    c, cfg = calibrate(clicks(**view), SIZE), detection
     areas = [(0, 0, *SIZE), *match.zoom_areas(c, cfg)]
     assert len(areas) < 14
     checked = 0
@@ -193,16 +203,43 @@ def test_every_player_is_large_enough_for_the_model(view):
             if not (0 < foot[0] < SIZE[0] and h < foot[1] < SIZE[1] - 0.1 * h):
                 continue
             shown = [
-                h * 640 / max(x2 - x1, y2 - y1)
+                h * cfg.model_size / max(x2 - x1, y2 - y1)
                 for x1, y1, x2, y2 in areas
                 if x1 <= max(foot[0] - 0.3 * h, 0)
                 and min(foot[0] + 0.3 * h, SIZE[0]) <= x2
                 and y1 <= foot[1] - h
                 and foot[1] <= y2
             ]
-            assert max(shown) > 100
+            assert max(shown) > 0.9 * cfg.player_pixels
             checked += 1
     assert checked > 30
+
+
+def test_joints_are_only_asked_for_people_who_may_be_players():
+    asked = []
+
+    class TwoSteps(PoseModel):
+        def detect(self, frames):
+            raise AssertionError("not needed")
+
+        def find(self, frames):
+            got = frame([(0.0, 13.0), (1.0, -12.0), (30.0, 5.0)])
+            return [Detections(got.boxes, got.keypoints * [1, 1, 0]) for _ in frames]
+
+        def add_joints(self, picture, d):
+            asked.append(len(d.boxes))
+            return d
+
+    pictures = [np.zeros((SIZE[1], SIZE[0], 3), np.uint8)] * (match.TOGETHER + 1)
+    found = match.detect_people(iter(pictures), TwoSteps(), COURT, DetectionConfig(player_pixels=1))
+    assert asked == [2] * len(pictures) == [len(d.boxes) for d in found]
+
+
+def test_a_head_above_a_banner_is_not_a_small_player():
+    boxes = frame([(0.0, 13.0), (1.0, -12.0)]).boxes
+    assert match.may_play(boxes, COURT).all()
+    boxes[:, 1] = boxes[:, 3] - 0.3 * (boxes[:, 3] - boxes[:, 1])
+    assert not match.may_play(boxes, COURT).any()
 
 
 def test_duplicates_and_people_cut_off_by_an_area_are_removed():
@@ -222,13 +259,15 @@ def test_duplicates_and_people_cut_off_by_an_area_are_removed():
 class FakeRally(PoseModel):
     """Finds the made-up players in whole pictures, and nobody in enlarged areas."""
 
-    calls = 0
+    calls = 0  # videos
+
+    def __init__(self):
+        FakeRally.calls += 1
+        self.found = iter(detections(rally(2)))
 
     def detect(self, frames):
-        FakeRally.calls += 1
-        found = iter(detections(rally(2)))
         whole = (SIZE[1], SIZE[0])
-        return [next(found) if f.shape[:2] == whole else Detections.empty() for f in frames]
+        return [next(self.found) if f.shape[:2] == whole else Detections.empty() for f in frames]
 
 
 @pytest.fixture

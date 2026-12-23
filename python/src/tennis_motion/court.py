@@ -118,7 +118,8 @@ def ground_position(
     """(..., 17, 3) and (..., 5) -> (..., 2) metres: where each person stands. NaN if unknown.
 
     Uses the ankles, or the bottom of the box when they are hidden. Someone cut off by the bottom
-    of the picture has no known position. A jump looks like a step away from the camera.
+    of the picture has no known position. If much is missing, that holds even when the model gives
+    ankles, because then they are a guess. A jump looks like a step away from the camera.
     """
     ankles = keypoints[..., [LAN, RAN], :]
     ok = ankles[..., 2] > min_confidence
@@ -129,7 +130,10 @@ def ground_position(
     feet = feet + np.stack([np.zeros_like(drop), drop], -1)
     bottom = np.stack([(boxes[..., 0] + boxes[..., 2]) / 2, boxes[..., 3]], -1)
     cut = boxes[..., 3:4] >= c.size[1] - 2
-    return c.to_court(np.where(n > 0, feet, np.where(cut, np.nan, bottom)))
+    height = boxes[..., 3:4] - boxes[..., 1:2]
+    whole = height > 0.75 * 1.75 * c.pixels_per_metre(c.to_court(bottom))[..., None]
+    known = np.where(n > 0, ~cut | whole, ~cut)
+    return c.to_court(np.where(known, np.where(n > 0, feet, bottom), np.nan))
 
 
 def to_unit(pixels: np.ndarray, size: tuple[int, int]) -> np.ndarray:

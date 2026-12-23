@@ -44,7 +44,7 @@ Constructor arguments become the config's `params`.
 
 | To add | Folder | Interface |
 |---|---|---|
-| Pose model (RTMPose, ViTPose...) | `pose/` | `PoseModel.detect` |
+| Pose model (RTMPose, ViTPose...) | `pose/` | `PoseModel.detect`, and `find` and `add_joints` if joints take extra time |
 | Player tracker | `tracking/` | `PlayerTracker.track` |
 | Tracker for a whole court | `tracking/` | `CourtTracker.track` |
 | Ball detector | `ball/` | `BallDetector.detect` |

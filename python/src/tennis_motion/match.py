@@ -27,6 +27,9 @@ from .tracking import COURT_TRACKERS
 from .video import read_frames, video_info
 from .viewpoint import Viewpoint, viewpoint
 
+# Share of the expected height. Players bending down were at least 0.54, and a head alone 0.25.
+SMALLEST = 0.45
+TOGETHER = 8  # frames in memory at once, which can be 4K
 Progress = Callable[[float], None]  # gets the share that is done; may raise to stop the work
 Box = tuple[int, int, int, int]  # x1, y1, x2, y2
 
@@ -110,15 +113,35 @@ def detect_people(
     frames: Iterable[np.ndarray], model: PoseModel, c: Calibration, cfg: DetectionConfig
 ) -> list[Detections]:
     areas = zoom_areas(c, cfg)
+    n, out, frames = 1 + len(areas), [], iter(frames)
+    while some := list(islice(frames, TOGETHER)):
+        found = model.find(v for f in some for v in views(f, areas))
+        for k, f in enumerate(some):
+            d = merge(found[k * n : (k + 1) * n], areas, c.size)
+            near = may_play(d.boxes, c)
+            d = Detections(d.boxes[near], d.keypoints[near])
+            out.append(model.add_joints(f, d))
+    return out
 
-    def views() -> Iterator[np.ndarray]:
-        for f in frames:
-            yield f
-            for x1, y1, x2, y2 in areas:
-                yield f[y1:y2, x1:x2]
 
-    found, n = model.detect(views()), 1 + len(areas)
-    return [merge(found[i : i + n], areas, c.size) for i in range(0, len(found), n)]
+def views(frame: np.ndarray, areas: list[Box]) -> Iterator[np.ndarray]:
+    yield frame
+    for x1, y1, x2, y2 in areas:
+        yield frame[y1:y2, x1:x2]
+
+
+def may_play(boxes: np.ndarray, c: Calibration) -> np.ndarray:
+    """Who may be a player, judging by the box. Generous, because that is rough.
+
+    Someone far too small for their place is only partly visible, so the feet are somewhere else.
+    """
+    feet = c.to_court(np.stack([(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]], -1))
+    limit = [HALF_DOUBLES + 5, HALF_LENGTH + 8]
+    near = (np.abs(np.nan_to_num(feet, nan=np.inf)) <= limit).all(1)
+    near[near] = (boxes[near, 3] - boxes[near, 1]) > (
+        SMALLEST * 1.75 * c.pixels_per_metre(feet[near])
+    )
+    return near
 
 
 def _key(video: Path, *settings: object) -> str:

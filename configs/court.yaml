@@ -1,7 +1,10 @@
 # How `tmotion court` analyses a match video.
 pose:
-  name: yolo_onnx
-  params: {weights: yolo11n-pose, confidence: 0.3, iou: 0.6}
+  name: yolox_mediapipe
+  params: {weights: yolox_tiny, joints: pose_landmarker_full, confidence: 0.3, iou: 0.6}
+
+# These fit yolox_tiny. Another model needs its own numbers, see court_yolo11.yaml.
+detection: {player_pixels: 50, model_size: 416}
 
 tracker:
   name: both_ends

@@ -1897,6 +1897,7 @@ dependencies = [
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "onnxruntime" },
     { name = "opencv-python-headless" },
+    { name = "openvino" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -1910,9 +1911,6 @@ dependencies = [
 app = [
     { name = "pandas" },
     { name = "streamlit" },
-]
-fast = [
-    { name = "openvino" },
 ]
 gui = [
     { name = "starlette" },
@@ -1934,7 +1932,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "onnxruntime", specifier = ">=1.18" },
     { name = "opencv-python-headless", specifier = ">=4.9" },
-    { name = "openvino", marker = "extra == 'fast'", specifier = ">=2024.3" },
+    { name = "openvino", specifier = ">=2024.3" },
     { name = "pandas", marker = "extra == 'app'", specifier = ">=2.2" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyyaml", specifier = ">=6.0" },
@@ -1945,7 +1943,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.12" },
     { name = "uvicorn", marker = "extra == 'gui'", specifier = ">=0.30" },
 ]
-provides-extras = ["app", "fast", "gui"]
+provides-extras = ["app", "gui"]
 
 [package.metadata.requires-dev]
 dev = [

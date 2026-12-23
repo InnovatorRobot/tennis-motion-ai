@@ -57,9 +57,15 @@ part of such a video.
 | Did the camera move | `steady.py` | When, and what it does to positions |
 | Pictures | `court_map.py` | Map video and heatmaps |
 
-- **Zoomed areas:** the pose model shrinks pictures to 640 pixels. In a check with pasted photos it found
-  every player at 100 pixels, half at 76 and none at 48. `zoom_areas` covers the court so that players are
-  always larger than that. This takes about 10 areas in full HD, and nearly all of the computing time.
+- **Two models:** YOLOX-tiny finds the people. MediaPipe then places the joints, only of those who may be players.
+  Ankles give the position, wrists and shoulders the shots.
+- **Zoomed areas:** YOLOX-tiny shrinks pictures to 416 pixels. In a check with pasted photos it found every player
+  of 24 pixels or more there, and YOLO11n needed 100 of 640. `zoom_areas` covers the court so that players are always
+  at least 50 pixels, with about 5 areas in full HD. `player_pixels` and `model_size` belong to the model, so change
+  them together, as `configs/court_yolo11.yaml` does.
+- **Partly hidden people:** MediaPipe always draws a whole skeleton, also into a head above a banner. So someone
+  below 45% of the expected height is left out. Someone cut off by the bottom of the picture gets no position below 75%.
+  A little less missing can still put them up to 1 to 2 m off.
 - **Best path:** `both_ends` looks at the whole video at once, so a ball kid isn't picked up when a player
   is hidden for a while. It assumes one player per side, so doubles needs another `CourtTracker`.
 - **Ends and players:** tracks belong to an end of the court. The user says when the players change ends.
@@ -114,7 +120,7 @@ can mislead it, so the evidence of a player's swings is added up. Tested on play
 ## Pose models for swings
 
 `yolo_onnx` finds everyone in a picture. `mediapipe` follows one person: the biggest one in the first picture,
-until they are lost. It suits a video of one swing, not a match.
+until they are lost. It suits a video of one swing. `yolox_mediapipe` finds everyone, and is made for matches.
 
 `mediapipe` runs Google's model files on OpenVINO and doesn't install the `mediapipe` package. That package
 contains code that sends usage reports to Google, and brings a second copy of OpenCV. The steps around the

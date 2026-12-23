@@ -34,7 +34,7 @@ def model(monkeypatch, present, people=((HIPS, EDGE),), size=(640, 480)):
         seen = present[calls["read"] - 1]
         return [raw[None], np.array([[float(seen)]]), None, np.full((1, 64, 64, 39), -50.0)]
 
-    monkeypatch.setattr(mp.MediaPipePose, "load", staticmethod(lambda _: (find, read)))
+    monkeypatch.setattr(mp.MediaPipePose, "load", staticmethod(lambda *_: (find, read)))
     return mp.MediaPipePose(), calls
 
 

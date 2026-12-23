@@ -45,7 +45,7 @@ name: random_forest
 classifier: {name: random_forest}
 ```
 
-### Without YOLO11
+### Swings without YOLO11
 
 Google's MediaPipe Pose does as well for single swings, and its Apache-2.0 licence allows closed-source products.
 These commands train with it and use it in the app:
@@ -56,7 +56,8 @@ uv run tmotion run -c ../configs/experiments/mediapipe.yaml
 uv run tmotion promote latest
 ```
 
-Swings that were analysed before have to be analysed again, and the app says so. Matches still use YOLO11.
+Swings that were analysed before have to be analysed again, and the app says so. Matches never use YOLO11,
+unless you ask for it with `-c ../configs/court_yolo11.yaml`.
 
 To add your own model, tracker, metric or dataset, see [docs/extending.md](docs/extending.md).
 
@@ -106,8 +107,7 @@ error and correct a curved lens. Calibrate again if the camera moves or zooms.
 **This was only tried on a few short clips from television**, not on amateur video. There, the ball was found
 in 82% of the pictures, and 93% of the reported places were right. See [docs/ball.md](docs/ball.md) for the
 limits of these numbers. On 4 CPU cores, the search
-for players takes a little longer than the video itself, or about 5 times as long without OpenVINO (which
-`--all-extras` installs). The detections are saved, so running it again is quick.
+for players takes a little longer than the video itself. The detections are saved, so running it again is quick.
 
 ## Results so far
 
@@ -151,7 +151,8 @@ drops to 78.5%, so the app asks for it.
 [docs/licences.md](docs/licences.md) lists the terms of every model and dataset, and the choices that are open.
 
 - This project has no licence yet, so nobody else may reuse the code.
-- **YOLO11** weights (Ultralytics) are AGPL-3.0, or need a paid licence for closed-source products.
-  They are downloaded on first use and aren't part of this repository.
+- **YOLOX and MediaPipe**, which find the players in matches, are Apache-2.0.
+- **YOLO11** weights (Ultralytics) are AGPL-3.0, or need a paid licence for closed-source products. The baseline
+  for single swings still uses them. All weights are downloaded on first use and aren't part of this repository.
 - **THETIS** states no licence. Don't publish its videos or anything extracted from them. Cite
   Gourgari et al., *THETIS: Three Dimensional Tennis Shots, a Human Action Dataset*, CVPR Workshops 2013.

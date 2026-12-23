@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from tennis_motion.classifiers import CLASSIFIERS
 from tennis_motion.config import find_root, load_config, load_court_config
+from tennis_motion.pose import POSE_MODELS
 from tennis_motion.registry import ComponentSpec, Registry
 from tennis_motion.tracking import COURT_TRACKERS
 
@@ -17,9 +18,16 @@ def test_every_config_is_valid(path):
     CLASSIFIERS.build(cfg.classifier)
 
 
-def test_court_config_is_valid():
-    cfg = load_court_config(find_root() / "configs" / "court.yaml")
+@pytest.mark.parametrize("name", ["court", "court_yolo11"])
+def test_court_config_is_valid(name):
+    cfg = load_court_config(find_root() / "configs" / f"{name}.yaml")
+    assert cfg.pose.name in POSE_MODELS.names()
     COURT_TRACKERS.build(cfg.tracker)
+
+
+def test_matches_do_not_need_yolo11():
+    """Its licence rules out a closed-source product. See docs/licences.md."""
+    assert "yolo11" not in load_court_config(find_root() / "configs/court.yaml").model_dump_json()
 
 
 def test_overrides():
