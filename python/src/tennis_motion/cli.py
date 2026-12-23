@@ -124,6 +124,7 @@ def calibrate(
 
     from . import calibrate as cal
     from .video import frame_at
+    from .viewpoint import advice, viewpoint
 
     frame = frame_at(video, at)
     if points is None:
@@ -145,6 +146,10 @@ def calibrate(
         print(f"Largest: {c.errors[worst]:.2f} m at {worst}")
     else:
         print("The error is unknown with so few points. Mark 8 or more to measure it.")
+    if v := viewpoint(c):
+        print(f"Camera height: {v.height:.1f} m")
+    for text in advice(c):
+        print(f"Tip: {text}")
     print(f"Lens correction: {'on' if c.lens else 'not needed or not enough points'}")
     print(f"Wrote {out}")
     print(f"Check that the drawn lines cover the real ones: {picture}")

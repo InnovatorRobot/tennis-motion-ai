@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,21 +20,80 @@ if TYPE_CHECKING:
     from .analyzer import Analysis
 
 
+@dataclass(frozen=True)
+class VideoInfo:
+    fps: float  # of the frames that `read_frames` gives
+    size: tuple[int, int]  # width, height
+    seconds: float
+
+
+def video_info(path: Path) -> VideoInfo:
+    info = path.stat() if path.exists() else None
+    if info is None:
+        raise ValueError(f"Can't open this video: {path}")
+    return _video_info(path, info.st_size, info.st_mtime_ns)
+
+
+@lru_cache(maxsize=256)
+def _video_info(path: Path, size: int, changed: int) -> VideoInfo:
+    cap = cv2.VideoCapture(str(path))
+    try:
+        if not cap.isOpened():
+            raise ValueError(f"Can't open this video: {path}")
+        average = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        frames = max(0.0, cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        shape = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+        # Phones save fewer frames per second when it gets dark. Then the average fits no part of
+        # the video, so look at a few places and use the highest rate.
+        rates = []
+        for place in (0.0, 0.25, 0.5, 0.75):
+            if place:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, int(place * frames))
+            times = []
+            while len(times) < 16 and cap.grab():
+                times.append(cap.get(cv2.CAP_PROP_POS_MSEC))
+            step = float(np.median(np.diff(times))) if len(times) > 4 else 0.0
+            if step > 0:
+                rates.append(1000 / step)
+    finally:
+        cap.release()
+    top = max(rates, default=average)
+    fps = round(top, 3) if top > 1.03 * average else average
+    return VideoInfo(fps, shape, frames / average)
+
+
 def read_frames(
     path: Path, progress: Callable[[float], None] | None = None
 ) -> Iterator[np.ndarray]:
-    """`progress` gets the share that was read. It may raise an exception to stop."""
+    """Frames at the steady rate of `video_info(path).fps`, so frame i is at i / fps seconds.
+
+    A frame is given again when the next one comes late, and left out when two come at once.
+    `progress` gets the share that was read. It may raise an exception to stop.
+    """
     cap = cv2.VideoCapture(str(path))
-    total, done = cap.get(cv2.CAP_PROP_FRAME_COUNT), 0
+    total, done, given = cap.get(cv2.CAP_PROP_FRAME_COUNT), 0, 0
+    fps = video_info(path).fps if cap.isOpened() else 0.0
+    first, before, held = 0.0, -1.0, None
     try:
         while True:
             if progress and total > 0:
                 progress(min(done / total, 1.0))
-            done += 1
             ok, frame = cap.read()
             if not ok:
-                return
-            yield frame
+                break
+            time = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+            if not done:
+                first = time
+            elif time <= before:  # this format has no useful times
+                time = before + 1 / fps
+            # `held` stays in the picture until this frame starts.
+            while held is not None and given + 0.5 <= (time - first) * fps:
+                yield held
+                given += 1
+            held, before = frame, time
+            done += 1
+        if held is not None:
+            yield held
     finally:
         cap.release()
 
@@ -59,16 +120,11 @@ def extract_pose(
     tracker: PlayerTracker,
     progress: Callable[[float], None] | None = None,
 ) -> PoseSequence:
-    cap = cv2.VideoCapture(str(path))
-    if not cap.isOpened():
-        raise ValueError(f"Can't open this video: {path}")
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
-    cap.release()
+    info = video_info(path)
     detections = model.detect(read_frames(path, progress))
     if not detections:
         raise ValueError(f"This video has no frames: {path}")
-    return PoseSequence(tracker.track(detections), float(fps), size)
+    return PoseSequence(tracker.track(detections), info.fps, info.size)
 
 
 def draw(frame: np.ndarray, a: Analysis, i: int) -> np.ndarray:
@@ -115,9 +171,7 @@ def write_preview(
     """An mp4 that every browser can play, with the same frame timing as the analysis."""
     import imageio_ffmpeg
 
-    cap = cv2.VideoCapture(str(src))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    cap.release()
+    fps = video_info(src).fps
     out = None
     try:
         for f in read_frames(src, progress):

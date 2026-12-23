@@ -32,7 +32,15 @@ A calibration describes a camera and not an experiment, so it isn't part of the 
   baseline, x points right and y points away. All cameras on a court must use the same near end.
 - **Ground only:** `to_court` is right for feet and bounces, and wrong for a ball in the air.
 - **Error:** each point is left out in turn and predicted from the others.
+- **Place of the camera:** `viewpoint.py` derives it from the calibration. It gives the expected error of each
+  position, and tells the user when the camera is too low or misses part of the court.
 - **Lens:** one curvature parameter, used only if it cuts that error by at least 20%. It needs 7 points.
+
+## Reading video
+
+`read_frames` gives frames at one steady rate, so frame i is always at i / fps seconds. Phones save fewer frames
+when it gets dark. Always take the rate from `video_info`, never from OpenCV: it reports an average that fits no
+part of such a video.
 
 ## Match analysis
 

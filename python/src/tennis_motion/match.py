@@ -21,7 +21,8 @@ from .movement import Movement, summarize, to_paths
 from .pose import POSE_MODELS, PoseModel
 from .schema import BallPath, CourtPaths, Detections, PlayerTracks
 from .tracking import COURT_TRACKERS
-from .video import read_frames
+from .video import read_frames, video_info
+from .viewpoint import Viewpoint, viewpoint
 
 Progress = Callable[[float], None]  # gets the share that is done; may raise to stop the work
 Box = tuple[int, int, int, int]  # x1, y1, x2, y2
@@ -32,6 +33,7 @@ class Match:
     paths: CourtPaths
     stats: list[Movement]
     ball: BallPath | None
+    camera: Viewpoint | None
     files: list[Path]
 
 
@@ -188,19 +190,15 @@ def analyze_match(
     if not calibration.exists():
         raise CourtError(f"This camera isn't calibrated yet. Run: tmotion calibrate {video}")
     c = Calibration.load(calibration)
-    cap = cv2.VideoCapture(str(video))
-    if not cap.isOpened():
-        raise ValueError(f"Can't open this video: {video}")
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
-    cap.release()
+    info = video_info(video)
+    video_fps, size = info.fps, info.size
     if size != c.size:
         raise CourtError(
             f"The calibration is for {c.size[0]}x{c.size[1]} video, but this one is "
             f"{size[0]}x{size[1]}. Calibrate this video."
         )
-    every = max(1, round(fps / cfg.detection.fps))
-    video_fps, fps = fps, fps / every
+    every = max(1, round(video_fps / cfg.detection.fps))
+    fps = video_fps / every
     people_end = 0.9 if cfg.ball else 1.0
     tracks = COURT_TRACKERS.build(cfg.tracker).track(
         _people(video, cfg, c, every, _part(progress, 0, people_end)), c, fps
@@ -211,7 +209,8 @@ def analyze_match(
     ball = _ball(video, cfg.ball, video_fps, _part(progress, people_end, 1)) if cfg.ball else None
 
     out = {k: video.with_suffix(f".court.{k}") for k in ("csv", "stats.json", "heatmap.png", "mp4")}
-    write_positions(paths, out["csv"])
+    camera = viewpoint(c)
+    write_positions(paths, camera, out["csv"])
     out["stats.json"].write_text(json.dumps([asdict(s) for s in stats], indent=2) + "\n")
     if not cv2.imwrite(str(out["heatmap.png"]), heatmap(paths)):
         raise ValueError(f"Can't write {out['heatmap.png']}")
@@ -222,7 +221,7 @@ def analyze_match(
         write_map_video(video, tracks, paths, out["mp4"], every, ball)
     else:
         del out["mp4"]
-    return Match(paths, stats, ball, list(out.values()))
+    return Match(paths, stats, ball, camera, list(out.values()))
 
 
 def swap_ends(tracks: PlayerTracks, fps: float, times: list[float]) -> PlayerTracks:
@@ -235,16 +234,17 @@ def swap_ends(tracks: PlayerTracks, fps: float, times: list[float]) -> PlayerTra
     )
 
 
-def write_positions(paths: CourtPaths, dst: Path) -> None:
+def write_positions(paths: CourtPaths, camera: Viewpoint | None, dst: Path) -> None:
     with dst.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["seconds", "player", "x_m", "y_m", "status"])
+        w.writerow(["seconds", "player", "x_m", "y_m", "status", "error_m"])
         for t in range(paths.xy.shape[1]):
             for i, (x, y) in enumerate(paths.xy[:, t]):
                 known = np.isfinite(x)
                 status = ("seen" if paths.seen[i, t] else "filled") if known else "unknown"
                 cells = [f"{x:.2f}", f"{y:.2f}"] if known else ["", ""]
-                w.writerow([f"{t / paths.fps:.3f}", i + 1, *cells, status])
+                error = f"{camera.error([x, y]):.2f}" if known and camera else ""
+                w.writerow([f"{t / paths.fps:.3f}", i + 1, *cells, status, error])
 
 
 def write_ball(ball: BallPath, dst: Path) -> None:

@@ -9,6 +9,7 @@ data/sessions/<id>/session.json         name, players, and when they changed end
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,6 +20,7 @@ from ..config import find_root, load_court_config
 from ..court import Calibration
 from ..match import Match, analyze_match
 from ..schema import BallPath
+from ..viewpoint import FOOT_ERROR
 from .items import Item, write_json
 from .jobs import Job, prepare_preview
 
@@ -86,6 +88,7 @@ def as_json(m: Match, size: tuple[int, int]) -> dict[str, Any]:
     players = []
     for s, xy, seen in zip(m.stats, m.paths.xy, m.paths.seen, strict=True):
         known = np.isfinite(xy).all(1)
+        error = float(np.median(m.camera.error(xy[known]))) if m.camera and known.any() else None
         players.append(
             {
                 "xy": [p if k else None for p, k in zip(xy.round(2).tolist(), known, strict=True)],
@@ -96,10 +99,18 @@ def as_json(m: Match, size: tuple[int, int]) -> dict[str, Any]:
                     "average_speed": s.average_speed,
                     "top_speed": s.top_speed,
                     "zones": s.zones,
+                    "error": error,
                 },
             }
         )
-    return {"fps": m.paths.fps, "players": players, "ball": ball_json(m.ball, size)}
+    return {
+        "fps": m.paths.fps,
+        "players": players,
+        "ball": ball_json(m.ball, size),
+        # The page draws how far off a position can be, in the direction of the camera.
+        "camera": asdict(m.camera) if m.camera else None,
+        "foot_error": FOOT_ERROR,
+    }
 
 
 def ball_json(ball: BallPath | None, size: tuple[int, int]) -> dict[str, Any] | None:

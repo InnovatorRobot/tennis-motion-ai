@@ -64,7 +64,8 @@ The earlier app for one swing at a time is still there as `uv run tmotion app`. 
 
 ## Map a match from the command line
 
-Use a fixed, raised camera that sees the whole court. This follows both players of a singles
+Use a fixed, raised camera that sees the whole court. [docs/filming.md](docs/filming.md) explains where to put an
+iPhone. This follows both players of a singles
 match and the ball.
 
 ```bash
@@ -126,7 +127,7 @@ drops to 78.5%, so the app asks for it.
 | `cpp/` | Plan for the C++ version |
 | `shared/` | The contract that both versions follow, with test cases |
 | `configs/` | One file per experiment |
-| `docs/` | [Architecture](docs/architecture.md), [ball tracking](docs/ball.md) and [how to extend it](docs/extending.md) |
+| `docs/` | [Architecture](docs/architecture.md), [ball tracking](docs/ball.md), [how to film](docs/filming.md) and [how to extend it](docs/extending.md) |
 | `data/`, `runs/`, `artifacts/` | Local only, never committed |
 
 ## Licences

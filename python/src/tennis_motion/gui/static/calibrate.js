@@ -15,7 +15,7 @@ export async function calibrateView(session, done) {
     "aria-label": "Picture of the court. Click to place the point. Arrow keys move it by one pixel." });
   const plan = h("canvas", { "aria-label": "Map of the court points" });
   const zoom = h("canvas", { width: 580, height: 360, "aria-hidden": "true" });
-  const ask = h("h2"), state = h("p", { class: "small", role: "status" });
+  const ask = h("h2"), state = h("p", { class: "small", role: "status" }), tips = h("div", { class: "side" });
   const save = h("button", { class: "main", onclick: act(async () => {
     await api("POST", `/sessions/${session.id}/calibration`, { points, save: true });
     done();
@@ -59,6 +59,7 @@ export async function calibrateView(session, done) {
     ask.textContent = (points[current] ? "Selected: " : "Click: ") + label(current);
     remove.disabled = !points[current];
     save.disabled = !fit;
+    tips.replaceChildren(...(fit?.advice ?? []).map(t => h("p", { class: "hint small" }, t)));
   }
 
   /** The points changed: fit them again on the server, after a short pause. */
@@ -85,6 +86,7 @@ export async function calibrateView(session, done) {
     state.textContent = fit.error === null
       ? `The lines fit ${n} points. Mark 8 or more to measure the error.`
       : `Typical error ${cm(fit.error)} with ${n} points. Largest: ${cm(fit.worst.error)} at ${label(fit.worst.name)}. Check that the yellow lines cover the real ones.`;
+    if (fit.height) state.textContent += ` Camera height: about ${fit.height.toFixed(1)} m.`;
   }
   const spot = e => {
     const r = picture.getBoundingClientRect();
@@ -142,7 +144,7 @@ export async function calibrateView(session, done) {
       h("div", { class: "calibrate" },
         h("div", { class: "side" }, picture, h("label", { class: "small" }, h("span", {}, "Picture at ", time), slider)),
         h("div", { class: "side" }, ask, zoom, h("div", { class: "row" },
-          h("button", { onclick: () => { next(); draw(); } }, "Skip"), remove), state, save, plan, same))),
+          h("button", { onclick: () => { next(); draw(); } }, "Skip"), remove), state, tips, save, plan, same))),
     ready: () => {
       if (fit) { describe(); draw(); } else changed();
       addEventListener("resize", draw);

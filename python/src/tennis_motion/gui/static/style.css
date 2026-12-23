@@ -135,3 +135,4 @@ details form { margin-top: 12px; }
   .sessions li:has(.pick) { grid-template-columns: 118px minmax(0, 1fr); }
   .stats th, .stats td { padding: 8px 10px; }
 }
+.hint { margin: 0; padding: 10px 12px; border-left: 4px solid #d99a00; background: #fff6dc; color: #3d2f00; border-radius: 4px; }

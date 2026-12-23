@@ -10,8 +10,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar, Generic, TypeVar
 
-import cv2
 from pydantic import BaseModel, ValidationError
+
+from ..video import video_info
 
 VIDEO_TYPES = (".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v")
 
@@ -68,14 +69,8 @@ class Item:
 
 
 def video_facts(path: Path) -> dict[str, Any]:
-    cap = cv2.VideoCapture(str(path))
-    try:
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-        frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-        size = [cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)]
-    finally:
-        cap.release()
-    return {"seconds": max(frames, 0) / fps, "fps": fps, "size": [int(v) for v in size]}
+    v = video_info(path)
+    return {"seconds": v.seconds, "fps": v.fps, "size": list(v.size)}
 
 
 T = TypeVar("T", bound=Item)

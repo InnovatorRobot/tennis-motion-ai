@@ -69,7 +69,7 @@ function newSession() {
       go.disabled = false; wait.hidden = true;
     }
   } },
-    h("label", {}, "Video", h("small", {}, "A fixed camera that sees the whole court"),
+    h("label", {}, "Video", h("small", {}, "A fixed camera that sees the whole court. With an iPhone: hold it sideways, use the 0.5x lens, and fix it 3 m high or higher if you can."),
       h("input", { type: "file", name: "file", accept: "video/*,.mkv,.avi", required: true, onchange: e => {
         const f = e.target.files[0], n = form.elements.namedItem("name");
         if (f && !n.value) n.value = f.name.replace(/\.[^.]+$/, "").slice(0, 100);

@@ -37,7 +37,7 @@ export async function dashboardView(session, { reload, recalibrate }) {
   const [court, R] = await Promise.all([api("GET", "/court"), api("GET", path + "/results")]);
   const length = R.players[0].xy.length / R.fps;
   const heat = R.players.map((p, i) => heatPicture(p, COLORS[i]));
-  let show = [true, true], showBall = Boolean(R.ball), mode = "live", frame, last = "";
+  let show = [true, true], showBall = Boolean(R.ball), rough = R.players.some(p => p.stats.error > .4), mode = "live", frame, last = "";
 
   const video = h("video", { src: `/api${path}/preview.mp4`, playsInline: true, muted: true, preload: "auto" });
   const over = h("canvas", { "aria-hidden": "true" });
@@ -64,6 +64,12 @@ export async function dashboardView(session, { reload, recalibrate }) {
 
   function drawPlayer(c, w, at, s, p, i, t) {
     const now = positionAt(p, R.fps, t);
+    if (now && R.camera) { // how far off the position can be, nearly all of it along the view of the camera
+      const [x, y] = at(now), dx = now[0] - R.camera.x, dy = now[1] - R.camera.y;
+      const long = R.foot_error * Math.hypot(dx, dy, R.camera.height) / R.camera.height;
+      c.beginPath(); c.ellipse(x, y, Math.max(long, .45) * s, .45 * s, Math.atan2(-dy, dx), 0, 7);
+      c.fillStyle = "#ffffff80"; c.fill();
+    }
     c.strokeStyle = COLORS[i]; c.lineWidth = s / 6; c.lineCap = c.lineJoin = "round";
     c.beginPath();
     let gap = true;
@@ -93,7 +99,7 @@ export async function dashboardView(session, { reload, recalibrate }) {
     if (mode === "live") R.players.forEach((p, i) => { if (show[i]) drawPlayer(c, w, at, s, p, i, t); });
     const lost = names.filter((_, i) => show[i] && !positionAt(R.players[i], R.fps, t));
     where.textContent = mode === "heat" ? "Brighter means more time there, over the whole video."
-      : lost.length ? `Position unknown now: ${lost.join(" and ")}` : "A ring instead of a dot means an estimated position.";
+      : lost.length ? `Position unknown now: ${lost.join(" and ")}` : "A ring instead of a dot means an estimated position." + (rough ? " The pale oval shows how far off it can be." : "");
   }
 
   /** The ball on the video, with its path in the last half second. Nothing is drawn while it is unknown. */
@@ -171,7 +177,8 @@ export async function dashboardView(session, { reload, recalibrate }) {
       line("Top speed", s => kmh(s.top_speed)),
       line("Average speed", s => kmh(s.average_speed)),
       Object.keys(R.players[0].stats.zones).map(z => line("Time: " + z, s => share(s.zones[z]))),
-      line("Position known", s => share(s.known))));
+      line("Position known", s => share(s.known)),
+      R.camera && line("Position can be off by", s => s.error.toFixed(1) + " m")));
 
   const file = (n, text) => h("a", { class: "button", href: `/api${path}/files/${n}`, download: "" }, text);
   return {

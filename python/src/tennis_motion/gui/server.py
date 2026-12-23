@@ -23,6 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from ..calibrate import MIN_POINTS, calibrate
 from ..court import LANDMARKS, LINES, Calibration
 from ..video import frame_at
+from ..viewpoint import advice, viewpoint
 from .items import Store, video_facts, video_suffix
 from .jobs import Jobs
 from .sessions import Session, analyze_session
@@ -83,12 +84,15 @@ def court_lines(c: Calibration) -> list[list[list[float]]]:
 def describe_calibration(c: Calibration) -> dict[str, Any]:
     errors = {n: e for n, e in c.errors.items() if np.isfinite(e)}
     worst = max(errors, key=errors.__getitem__) if errors else None
+    v = viewpoint(c)
     return {
         "points": c.points,
         "lines": court_lines(c),
         "error": sum(errors.values()) / len(errors) if errors else None,
         "worst": {"name": worst, "error": errors[worst]} if worst else None,
         "lens": bool(c.lens),
+        "height": v.height if v else None,
+        "advice": advice(c),
     }
 
 

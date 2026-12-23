@@ -28,6 +28,7 @@ The ball is drawn on the video with its path in the last half second, and can be
 
 Unknown data is always visible: a timeline is empty where a player was lost and pale where the position is
 an estimate, and the map says so. The ball isn't drawn while it is unknown.
+With a low camera, a pale oval around each player shows how far off the position can be.
 
 ## Swing screens
 
