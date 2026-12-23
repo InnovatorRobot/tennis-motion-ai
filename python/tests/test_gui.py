@@ -1,7 +1,9 @@
 import json
+import subprocess
 import threading
 import time
 
+import imageio_ffmpeg
 import pytest
 import test_match  # registers the made-up pose model
 from starlette.testclient import TestClient
@@ -118,6 +120,17 @@ def test_marking_the_court_again_removes_old_results(client, session):
     assert client.get(session).json()["status"] == "ready"
     client.post(session + "/calibration", json={"points": clicks(), "save": True})
     assert client.get(session).json()["status"] == "needs analysis"
+
+
+def test_a_video_that_browsers_can_play_is_not_copied(client, session, tmp_path):
+    (folder,) = (tmp_path / "data" / "sessions").iterdir()
+    ffmpeg = [imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(folder / "video.avi")]
+    options = ["-c:v", "libx264", "-pix_fmt", "yuv420p", str(folder / "video.mp4")]
+    subprocess.run([*ffmpeg, *options], check=True)
+    (folder / "video.avi").unlink()
+    client.post(session + "/analysis")
+    assert wait(client, session)["status"] == "ready"
+    assert (folder / "preview.mp4").samefile(folder / "video.mp4")
 
 
 def test_cancel_and_changes_during_an_analysis(client, session, monkeypatch):

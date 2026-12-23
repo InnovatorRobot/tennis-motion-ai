@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import subprocess
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -197,19 +199,50 @@ def write_overlay(src: Path, a: Analysis, dst: Path, slow: float = 2) -> None:
     out.close()
 
 
+def plays_anywhere(path: Path) -> bool:
+    """Can every browser play this file as it is, jump around in it quickly, and agree on the time?
+
+    Looks at the full pictures (key frames) in the first 20 seconds. When in doubt, it says no.
+    """
+    import imageio_ffmpeg
+
+    if path.suffix.lower() not in (".mp4", ".m4v", ".mov"):
+        return False
+    look = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-copyts", "-skip_frame", "nokey"]
+    look += ["-t", "20", "-i", str(path), "-map", "0:v:0", "-vf", "showinfo"]
+    look += ["-fps_mode", "passthrough", "-f", "null", "-"]
+    said = subprocess.run(look, capture_output=True, stdin=subprocess.DEVNULL).stderr
+    said = said.decode(errors="replace")
+    row = r"pts_time:\s*(\S+).*? fmt:(\w+).*? s:(\d+)x(\d+)"
+    shown = [m.groups() for m in re.finditer(row, said)]
+    if "Video: h264" not in said or not shown:
+        return False
+    if any(fmt not in ("yuv420p", "yuvj420p") for _, fmt, _, _ in shown):
+        return False
+    if max(int(x) for *_, w, h in shown for x in (w, h)) > 1920:  # hard work for a browser
+        return False
+    at = [float(t) for t, *_ in shown]
+    end = max(at[-1], min(20.0, video_info(path).seconds))
+    return bool(abs(at[0]) < 0.02 and max(np.diff([*at, end])) <= 3)
+
+
 def write_preview(
     src: Path,
     dst: Path,
     height: int = 1080,
     progress: Callable[[float], None] | None = None,
+    frames: Iterable[np.ndarray] | None = None,
 ) -> None:
-    """An mp4 that every browser can play, with the same frame timing as the analysis."""
+    """An mp4 that every browser can play, with the same frame timing as the analysis.
+
+    `frames` are those of `read_frames(src)`, if someone reads them already.
+    """
     import imageio_ffmpeg
 
     fps = video_info(src).fps
     out = None
     try:
-        for f in read_frames(src, progress):
+        for f in read_frames(src, progress) if frames is None else frames:
             if out is None:
                 k = min(1.0, height / f.shape[0])
                 size = (round(f.shape[1] * k / 2) * 2, round(f.shape[0] * k / 2) * 2)

@@ -482,6 +482,27 @@ def test_a_failure_stops_both_steps(where):
     assert not finished  # it must not save half of the video as if that were all
 
 
+def test_three_steps_share_the_frames():
+    got = [[], [], []]
+    match.share(iter(range(50)), *(g.extend for g in got))
+    assert got == [list(range(50))] * 3
+
+
+def test_a_failure_stops_all_three_steps():
+    finished = []
+
+    def fail(frames):
+        raise ValueError(f"at {next(iter(frames))}")
+
+    def other(frames):
+        finished.append(len(list(frames)))
+
+    for work in ([fail, other, other], [other, fail, other], [other, other, fail]):
+        with pytest.raises(ValueError, match="at 0"):
+            match.share(iter(range(1000)), *work)
+    assert not finished
+
+
 def test_pictures_that_are_not_searched_leave_the_others_in_place(video, monkeypatch):
     COURT.save(video.with_suffix(".court.json"))
     cfg = load_court_config(find_root() / "configs" / "court.yaml", ["pose.name=fake_rally"])

@@ -358,6 +358,19 @@ def alongside(
     job.result()
 
 
+def share(
+    frames: Iterator[np.ndarray],
+    first: Callable[[Iterator[np.ndarray]], None],
+    *others: Callable[[Iterator[np.ndarray]], None],
+) -> None:
+    """Gives the same frames to several functions, which work at the same time."""
+    if not others:
+        return first(frames)
+    # Closing tells the others to stop when the first one fails.
+    with ThreadPoolExecutor(1) as pool, closing(alongside(frames, others[0], pool)) as same:
+        share(same, first, *others[1:])
+
+
 def search_every(cfg: DetectionConfig, fps: float) -> int:
     """People are searched in every how many pictures?"""
     return 1 if cfg.search_fps is None else max(1, round(fps / cfg.search_fps))
@@ -429,10 +442,12 @@ def analyze_match(
     hands: tuple[str, str] = ("right", "right"),
     progress: Progress | None = None,
     step: Callable[[str], None] = lambda _: None,
+    copy: Callable[[Iterable[np.ndarray]], None] | None = None,
 ) -> Match:
     """Results are written beside the video, as <video>.court.*
 
     `progress` gets the share of the whole work, without the pictures, and `step` what comes next.
+    `copy` gets all frames of the video, to make a copy without reading it once more.
     """
     calibration = calibration or video.with_suffix(".court.json")
     if not calibration.exists():
@@ -456,18 +471,14 @@ def analyze_match(
     def people(frames: Iterable[np.ndarray]) -> None:
         _people(frames, video_fps, cfg, c, every, saved.people, model)
 
-    if search or look:
-        # Both need the whole video, so they share the work of reading it.
+    def spots(frames: Iterable[np.ndarray]) -> None:
+        _spots(frames, cfg.ball, video_fps, saved.spots)
+
+    # Each of these needs the whole video, so they share the work of reading it.
+    if work := [w for w, ok in ((spots, look), (people, search), (copy, copy)) if ok]:
         names = [n for n, ok in (("ball", look), ("players", search)) if ok]
-        step(f"Finding the {' and the '.join(names)}")
-        frames = read_frames(video, _part(progress, 0, FIND))
-        if not look:
-            people(frames)
-        elif not search:
-            _spots(frames, cfg.ball, video_fps, saved.spots)
-        else:  # closing tells `people` to stop when the search for the ball fails
-            with ThreadPoolExecutor(1) as pool, closing(alongside(frames, people, pool)) as both:
-                _spots(both, cfg.ball, video_fps, saved.spots)
+        step(f"Finding the {' and the '.join(names)}" if names else "Preparing the video")
+        share(read_frames(video, _part(progress, 0, FIND)), *work)
     ball = None
     if cfg.ball:
         ball = _ball(saved.spots.load(), video_fps, saved.ball, _part(progress, FIND, PATH))

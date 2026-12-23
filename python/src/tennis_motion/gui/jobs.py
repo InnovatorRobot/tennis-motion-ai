@@ -5,13 +5,15 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.error import URLError
 
-from ..video import write_preview
+import numpy as np
+
+from ..video import plays_anywhere, write_preview
 from .items import Item
 
 
@@ -122,12 +124,30 @@ class Jobs:
 
 def prepare_preview(item: Item, job: Job, share: float) -> float:
     """It is about `share` of the whole job. -> how much of the job is done, 0 if it was there."""
-    if item.preview.exists():
+    if has_preview(item):
         return 0.0
+    make_preview(item, progress=job.progress("Preparing the video", 0, share))
+    return share
+
+
+def has_preview(item: Item) -> bool:
+    """Is there a video that browsers can play? The imported one is used when it is good enough."""
+    if not item.preview.exists() and plays_anywhere(item.video):
+        try:
+            item.preview.hardlink_to(item.video)  # a second name for the same file takes no space
+        except OSError:  # not every disk can do that
+            return False
+    return item.preview.exists()
+
+
+def make_preview(
+    item: Item,
+    frames: Iterable[np.ndarray] | None = None,
+    progress: Callable[[float], None] | None = None,
+) -> None:
     part = item.folder / "preview.part.mp4"
     try:
-        write_preview(item.video, part, progress=job.progress("Preparing the video", 0, share))
+        write_preview(item.video, part, progress=progress, frames=frames)
         part.replace(item.preview)
     finally:
         part.unlink(missing_ok=True)
-    return share

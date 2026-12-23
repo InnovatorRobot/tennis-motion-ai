@@ -78,8 +78,9 @@ part of such a video.
   | Two thirds of it a pause, 1080p at 60 | 2.1 | 1.2 |
   | Rally, 4K at 60 | | 3.2 |
 
-  The clips are 5 to 24 seconds long, and times vary by about 15% between runs. The app also makes a copy for the
-  browser, which adds 0.8 in 1080p and 1.2 in 4K. A graphics chip wasn't tried.
+  The clips are 5 to 24 seconds long, and times vary by about 15% between runs. A graphics chip wasn't tried.
+  The app may also have to make a copy for the browser. It does so during the first reading (`share`), which saved
+  20 to 25% of the whole time in 4K and about 5% in 1080p.
 - **Saved steps:** `Steps` in `match.py` keeps people, tracks, ball spots, the ball's path and events beside the video. Each
   key covers the settings, the steps before it and, from the tracker on, the source code. If you change the code
   of a pose model or ball detector, delete `*.court.npz` and `*.court.ball.npz`. A change of ends needs none of

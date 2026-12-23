@@ -79,8 +79,10 @@ someone looks. A better model therefore improves old swings too.
 **One analysis at a time**, because each one uses every core. The found people are saved, so changing ends
 or trying again after that takes seconds.
 
-**A preview copy of the video.** Browsers can't play every format. The copy also has the same frame timing
-as the analysis, which keeps the map in sync.
+**A copy of the video only when needed.** Browsers can't play every format. `plays_anywhere` recognizes H.264 in 8 bits
+of up to 1920 pixels that starts at once and is quick to jump in. `preview.mp4` is then a second name for the imported
+file and takes no space. Anything else, such as HEVC from a phone, is copied. The copy has the same frame timing as
+the analysis, which keeps the map in sync.
 
 ## Not there yet
 

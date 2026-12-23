@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 from tennis_motion.calibrate import calibrate
 from tennis_motion.cli import app
 from tennis_motion.schema import CourtPaths
-from tennis_motion.video import ahead, read_frames, video_info, write_preview
+from tennis_motion.video import ahead, plays_anywhere, read_frames, video_info, write_preview
 from tennis_motion.viewpoint import Viewpoint, advice, near_view, viewpoint
 
 WIDE = {"f": 805.0, "k1": -0.02}  # like the 0.5x lens of an iPhone
@@ -114,6 +114,24 @@ def test_the_preview_has_the_same_frames(dark, tmp_path):
     write_preview(dark, tmp_path / "p.mp4")
     assert video_info(tmp_path / "p.mp4").fps == pytest.approx(60, abs=0.5)
     assert len(levels(tmp_path / "p.mp4")) == len(levels(dark))
+
+
+@pytest.mark.parametrize(
+    ("name", "options", "fine"),
+    [
+        ("a.mp4", ["-c:v", "libx264", "-g", "60"], True),
+        ("a.mov", ["-c:v", "libx264", "-g", "60"], True),
+        ("a.mkv", ["-c:v", "libx264", "-g", "60"], False),
+        ("late.mp4", ["-c:v", "libx264", "-g", "60", "-output_ts_offset", "0.5"], False),
+        ("ten.mp4", ["-c:v", "libx264", "-g", "60", "-pix_fmt", "yuv420p10le"], False),
+        ("large.mp4", ["-c:v", "libx264", "-g", "60", "-s", "2560x1440"], False),
+        ("phone.mov", ["-c:v", "libx265", "-tag:v", "hvc1"], False),
+        ("rare.mp4", ["-c:v", "libx264", "-g", "999", "-vf", "setpts=2*PTS"], False),
+    ],
+)
+def test_which_videos_browsers_can_play(tmp_path, name, options, fine):
+    clip(tmp_path / name, *options)
+    assert plays_anywhere(tmp_path / name) is fine
 
 
 def test_steady_video_stays_as_it_is(tmp_path):

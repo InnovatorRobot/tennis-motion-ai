@@ -10,6 +10,7 @@ data/sessions/<id>/session.json         name, players, and when they changed end
 from __future__ import annotations
 
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -22,7 +23,7 @@ from ..match import Match, analyze_match, is_quick
 from ..schema import BallPath
 from ..viewpoint import FOOT_ERROR
 from .items import Item, write_json
-from .jobs import Job, prepare_preview
+from .jobs import Job, has_preview, make_preview
 
 
 class Player(BaseModel):
@@ -84,9 +85,8 @@ def court_config() -> CourtConfig:
 
 def analyze_session(session: Session, job: Job) -> None:
     session.clear_results()
-    done = prepare_preview(session, job, 0.25)
     cfg = court_config()
-    progress = job.progress("Finding the ball and the players", done, 0.99)
+    progress = job.progress("Finding the ball and the players", 0, 0.99)
     m = analyze_match(
         session.video,
         cfg,
@@ -95,6 +95,7 @@ def analyze_session(session: Session, job: Job) -> None:
         hands=tuple(p.hand for p in session.info.players),
         progress=progress,
         step=job.say,
+        copy=None if has_preview(session) else partial(make_preview, session),
     )
     progress(1.0)  # last chance to cancel
     write_json(session.results, as_json(m, session.calibration.size))
