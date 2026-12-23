@@ -66,7 +66,15 @@ class Session(Item):
 
     def clear_results(self) -> None:
         super().clear_results()
-        for name in ("csv", "stats.json", "heatmap.png", "ball.csv", "shots.csv", "bounces.csv"):
+        for name in (
+            "csv",
+            "stats.json",
+            "heatmap.png",
+            "ball.csv",
+            "shots.csv",
+            "bounces.csv",
+            "kpis.json",
+        ):
             (self.folder / f"video.court.{name}").unlink(missing_ok=True)
 
 
@@ -106,6 +114,7 @@ def as_json(m: Match, size: tuple[int, int]) -> dict[str, Any]:
                     "distance": s.distance,
                     "average_speed": s.average_speed,
                     "top_speed": s.top_speed,
+                    "sprints": s.sprints,
                     "zones": s.zones,
                     "error": error,
                 },
@@ -117,6 +126,7 @@ def as_json(m: Match, size: tuple[int, int]) -> dict[str, Any]:
         "ball": ball_json(m.ball, size),
         "shots": [asdict(s) for s in m.shots],
         "bounces": [asdict(b) for b in m.bounces],
+        "kpis": asdict(m.kpis) if m.kpis else None,
         "moved": m.moved,
         # The page draws how far off a position can be, in the direction of the camera.
         "camera": asdict(m.camera) if m.camera else None,

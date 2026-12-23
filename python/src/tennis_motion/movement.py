@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d, median_filter, uniform_filter1d
+from scipy.ndimage import gaussian_filter1d, median_filter
 
 from .config import MovementConfig, PositionConfig
 from .court import HALF_LENGTH, SERVICE, Calibration, ground_position
@@ -25,7 +25,8 @@ class Movement:
     seen: float  # share of the video in which the player was detected
     distance: float  # metres, only where the position is known
     average_speed: float  # metres per second
-    top_speed: float
+    top_speed: float  # held for `speed_window` seconds
+    sprints: int
     zones: dict[str, float]  # share of the known time
 
 
@@ -71,20 +72,31 @@ def own_side(xy: np.ndarray) -> np.ndarray:
     return np.where(xy[..., 1:] > 0, -xy, xy)
 
 
+def held_speed(xy: np.ndarray, fps: float, window: float) -> np.ndarray:
+    """Speed over every `window` seconds, in a straight line, so that shaking feet don't add up."""
+    n = max(1, round(window * fps))
+    if len(xy) <= n:
+        return np.zeros(0)
+    return np.linalg.norm(xy[n:] - xy[:-n], axis=1) * fps / n
+
+
 def summarize(paths: CourtPaths, cfg: MovementConfig) -> list[Movement]:
     out = []
     for i, (xy, seen) in enumerate(zip(paths.xy, paths.seen, strict=True)):
         ok = np.isfinite(xy).all(1)
-        distance, top, time = 0.0, 0.0, 0.0
+        distance, top, time, sprints = 0.0, 0.0, 0.0, 0
         for a, b in runs(ok):
             speed = np.linalg.norm(np.diff(xy[a:b], axis=0), axis=1) * paths.fps
             if not len(speed):
                 continue
             distance += speed[speed > cfg.min_speed].sum() / paths.fps
             time += len(speed) / paths.fps
-            window = max(1, round(cfg.speed_window * paths.fps))
-            if len(speed) >= window:
-                top = max(top, float(uniform_filter1d(speed, window)[window // 2 :].max()))
+            held = held_speed(xy[a:b], paths.fps, cfg.speed_window)
+            if len(held):
+                top = max(top, float(held.max()))
+                fast = np.flatnonzero(held > cfg.sprint)
+                # Slowing down for a moment doesn't start a new sprint.
+                sprints += bool(len(fast)) + int((np.diff(fast) > paths.fps).sum())
         depth = np.abs(xy[ok, 1])
         zones = {
             k: float(np.mean((depth >= a) & (depth < b))) if ok.any() else 0.0
@@ -98,6 +110,7 @@ def summarize(paths: CourtPaths, cfg: MovementConfig) -> list[Movement]:
                 float(distance),
                 float(distance / time) if time else 0.0,
                 top,
+                sprints,
                 zones,
             )
         )

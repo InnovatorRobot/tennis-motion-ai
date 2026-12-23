@@ -100,6 +100,20 @@ def test_a_ball_bounced_on_the_spot_is_no_rally():
     assert find_shots(events, tracks, paths, c, CFG) == ([], [])
 
 
+def test_a_bounce_on_the_own_side_is_not_where_the_shot_landed():
+    c = calibrate(clicks(), SIZE)
+    spots = [(0, -11), (0, -8), (0, 8), (0, 12)]
+    kinds = [("hit", 0), ("bounce", -1), ("bounce", -1), ("hit", 1)]
+    events = [
+        BallEvent(k, i + 1.0, end, c.to_image(np.array(xy, float)))
+        for i, (xy, (k, end)) in enumerate(zip(spots, kinds, strict=True))
+    ]
+    tracks = PlayerTracks(np.full((2, 60, 17, 3), np.nan), np.full((2, 60, 5), np.nan))
+    paths = to_paths(tracks, c, 10.0, PositionConfig())
+    _, bounces = find_shots(events, tracks, paths, c, CFG)
+    assert [b.shot for b in bounces] == [None, 0]
+
+
 def test_calls_admit_doubt():
     assert call(np.array([0.0, 5.0]), 0.1) == "in"
     assert call(np.array([HALF_SINGLES + 1, 5.0]), 0.1) == "out"

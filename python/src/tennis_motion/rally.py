@@ -344,14 +344,16 @@ def find_shots(
         if len(sides) < 2 or all(e.kind == "bounce" for e in group):
             continue
         rally += 1
-        first, landed = True, True
+        first, landed, hit_from = True, True, NEAR
         for e in group:
             if e.kind == "bounce":
                 place, error = bounce_place(e.xy, c, camera)
-                shot = None if first or landed else len(shots) - 1
+                # On the side of who hit it, it is another ball, the net, or a hit that was missed.
+                across = not first and place[1] * (1 if hit_from == NEAR else -1) > -2 * error
+                shot = len(shots) - 1 if across and not landed else None
                 x, y = place.round(2).tolist()
                 bounces.append(Bounce(e.seconds, x, y, error, call(place, error), rally, shot))
-                landed = True
+                landed |= across
                 continue
             player = (
                 e.end + int(np.searchsorted(sorted(change_ends or []), e.seconds, "right"))
@@ -361,5 +363,5 @@ def find_shots(
             x, y = at.round(2).tolist() if np.isfinite(at).all() else (None, None)
             stroke = stroke_of(e, tracks, fps, hands[player], first)
             shots.append(Shot(e.seconds, player, stroke, x, y, rally))
-            first = landed = False
+            first, landed, hit_from = False, False, e.end
     return shots, bounces

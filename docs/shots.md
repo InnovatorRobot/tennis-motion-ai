@@ -17,6 +17,27 @@
 
 Three seconds without a hit or bounce end a rally. A ball that stays at one end isn't a rally.
 
+A bounce on the side of the player who hit the ball isn't counted as where the shot landed.
+
+## Match numbers
+
+`kpis.py` turns shots, bounces and positions into `match.court.kpis.json`. The limits below are in `KpiConfig`.
+
+| Number | Meaning |
+|---|---|
+| Typical rally | The middle value of shots and seconds over all rallies. Shots that weren't found are missing |
+| Ball in play | From the first to the last hit or bounce of each rally, as a share of the video |
+| Landed in | Of the shots that were clearly in or out. Serves are left out |
+| Deep shots, typical landing | A deep shot lands within 3 m of the baseline. Shots that are out are left out |
+| Cross-court, down the line, middle | From where the player stood to where the ball landed. The middle third is "middle". A shot to a side by someone standing in the middle has no name |
+| Typical hitting position | The middle distance behind or inside the baseline when hitting |
+| Back near the middle | Within 1.5 m of the middle line when the opponent hits next |
+| Sprints | Faster than 15 km/h for a second |
+| Top speed | The highest speed held for one second. Half a second gave 34 km/h for a run of about 27 km/h |
+
+Nobody has checked these numbers against a match counted by hand. They inherit every shot, bounce and stroke
+name that is wrong or missing, so they mean little for a few rallies.
+
 ## "In", "out" and "unclear"
 
 This is an estimate and not a line call. It uses the singles court. It says "unclear" when a line is closer than
@@ -31,7 +52,7 @@ twice the possible error. Service boxes aren't checked, so a serve that is long 
 | Bounces | 19 | 15 | 1 |
 | Hits | 25 | 24 | 1 |
 
-Of the 18 correct hits that got a stroke name, 17 names were right. Six others got no name. **These numbers
+Of the 19 correct hits that got a stroke name, 18 names were right. Five others got no name. **These numbers
 are optimistic**: the rules were made while looking at the same clips. Nobody measured where the balls really
 landed, so the error on the map is only known from simulation.
 

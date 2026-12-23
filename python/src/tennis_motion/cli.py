@@ -209,8 +209,13 @@ def court(
             print("  " + ", ".join(f"{k} {v:.0%}" for k, v in s.zones.items()))
     if m.ball:
         print(f"Ball: found in {np.isfinite(m.ball.xy[:, 0]).mean():.0%} of the pictures")
-        rallies = len({s.rally for s in m.shots})
-        print(f"Shots: {len(m.shots)} in {rallies} rallies, {len(m.bounces)} bounces")
+        r = m.kpis.rallies
+        print(f"Shots: {len(m.shots)} in {r.count} rallies, {len(m.bounces)} bounces")
+        if r.count:
+            print(f"  a typical rally has {r.shots:g} shots, the longest {r.longest}")
+        for p in m.kpis.players:
+            known = p.landed.inside + p.landed.out
+            print(f"  {p.player}: {p.shots} shots, {p.landed.inside} of {known} clear ones in")
     for f in m.files:
         print(f"Wrote {f}")
 

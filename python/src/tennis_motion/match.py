@@ -21,6 +21,7 @@ from .ball import BALL_DETECTORS, Distinct, find_path
 from .config import ComponentSpec, CourtConfig, DetectionConfig
 from .court import HALF_DOUBLES, HALF_LENGTH, Calibration, CourtError, ground_position
 from .court_map import heatmap, write_map_video
+from .kpis import Kpis, measure
 from .movement import Movement, summarize, to_paths
 from .pose import POSE_MODELS, PoseModel
 from .rally import BallEvent, Bounce, Shot, find_events, find_shots
@@ -48,6 +49,7 @@ class Match:
     files: list[Path]
     shots: list[Shot] = field(default_factory=list)
     bounces: list[Bounce] = field(default_factory=list)
+    kpis: Kpis | None = None  # None when the ball was left out
     moved: dict[str, float] | None = None  # when the camera first moved, and what it does
 
 
@@ -384,7 +386,7 @@ def analyze_match(
     tracks = swap_ends(by_end, fps, change_ends or [])
     paths = to_paths(tracks, c, fps, cfg.positions)
     stats = summarize(paths, cfg.movement)
-    shots, bounces = [], []
+    shots, bounces, kpis = [], [], None
     ball = None
     if spots is not None:
         step("Finding hits and bounces")
@@ -402,6 +404,9 @@ def analyze_match(
         part = _part(progress, PATH, 1)
         events = _events(ball, by_end, fps, c, cfg, saved.events, part)
         shots, bounces = find_shots(events, by_end, paths, c, cfg.rallies, hands, change_ends)
+        kpis = measure(shots, bounces, paths, cfg.kpis)
+        out["kpis.json"] = video.with_suffix(".court.kpis.json")
+        out["kpis.json"].write_text(json.dumps(asdict(kpis), indent=2) + "\n")
         for name, rows, kind in (("shots", shots, Shot), ("bounces", bounces, Bounce)):
             out[f"{name}.csv"] = video.with_suffix(f".court.{name}.csv")
             write_rows(rows, kind, out[f"{name}.csv"])
@@ -409,7 +414,7 @@ def analyze_match(
         write_map_video(video, tracks, paths, out["mp4"], every, ball)
     else:
         del out["mp4"]
-    return Match(paths, stats, ball, camera, list(out.values()), shots, bounces, moved)
+    return Match(paths, stats, ball, camera, list(out.values()), shots, bounces, kpis, moved)
 
 
 def swap_ends(tracks: PlayerTracks, fps: float, times: list[float]) -> PlayerTracks:

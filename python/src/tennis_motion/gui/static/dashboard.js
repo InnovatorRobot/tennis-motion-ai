@@ -199,18 +199,49 @@ export async function dashboardView(session, { reload, recalibrate }) {
   const kmh = v => (v * 3.6).toFixed(1) + " km/h", share = v => Math.round(v * 100) + "%";
   const line = (title, f) => h("tr", {}, h("th", { scope: "row" }, title),
     R.players.map(p => h("td", { class: "num" }, p.stats.known ? f(p.stats) : "Unknown")));
-  const counts = (i, f) => String(R.shots.filter(s => s.player === i && f(s)).length);
-  const shotLine = (title, f) => h("tr", {}, h("th", { scope: "row" }, title), R.players.map((_, i) => h("td", { class: "num" }, counts(i, f))));
+  const K = R.kpis, any = K?.players.some(p => p.shots > 0);
+  const none = v => v ?? "Not seen", of = (a, b) => b ? `${a} of ${b}` : null;
+  const part = title => h("tr", {}, h("th", { colSpan: 3, scope: "rowgroup", class: "part" }, title));
+  const playLine = (title, f) => h("tr", {}, h("th", { scope: "row" }, title), K.players.map(p => h("td", { class: "num" }, none(f(p)))));
+  const clearIn = l => of(l.inside, l.inside + l.out);
+  const stroke = (title, name) => playLine(title, p => {
+    const l = p.strokes[name];
+    return l ? `${l.shots}${clearIn(l) ? ` (${clearIn(l)} in)` : ""}` : "0";
+  });
+  const behind = m => Math.abs(m) < .05 ? "On the baseline" : `${Math.abs(m).toFixed(1)} m ${m > 0 ? "behind" : "inside"}`;
   const stats = h("table", { class: "stats" },
     h("thead", {}, h("tr", {}, h("td"), names.map((n, i) => h("th", { scope: "col" }, h("span", { class: `key p${i}` }), n)))),
-    h("tbody", {},
+    any && h("tbody", {}, part("Shots"),
+      playLine("Shots found", p => String(p.shots)),
+      playLine("Landed in", p => clearIn(p.landed)),
+      stroke("Forehands", "forehand"), stroke("Backhands", "backhand"),
+      playLine("Deep shots", p => of(p.deep, p.depth_of)),
+      playLine("Typical landing, before the baseline", p => p.depth === null ? null : p.depth.toFixed(1) + " m"),
+      ["cross-court", "down the line", "middle"].map(d => playLine({ "cross-court": "Cross-court", "down the line": "Down the line", middle: "To the middle" }[d],
+        p => of(p.directions[d], Object.values(p.directions).reduce((a, b) => a + b, 0)))),
+      playLine("Typical hitting position", p => p.contact === null ? null : behind(p.contact)),
+      playLine("Back near the middle in time", p => of(p.recovered, p.recovered_of))),
+    h("tbody", {}, any && part("Movement"),
+      any && playLine("Distance in a typical rally", p => p.rally_distance === null ? null : Math.round(p.rally_distance) + " m"),
       line("Distance", s => Math.round(s.distance) + " m"),
       line("Top speed", s => kmh(s.top_speed)),
+      R.players[0].stats.sprints !== undefined && line("Sprints", s => String(s.sprints)),
       line("Average speed", s => kmh(s.average_speed)),
       Object.keys(R.players[0].stats.zones).map(z => line("Time: " + z, s => share(s.zones[z]))),
       line("Position known", s => share(s.known)),
-      R.shots.length > 0 && [shotLine("Shots found", () => true), shotLine("Forehands", s => s.stroke === "forehand"), shotLine("Backhands", s => s.stroke === "backhand")],
       R.camera && line("Position can be off by", s => s.error.toFixed(1) + " m")));
+
+  const again = act(async () => { await api("POST", path + "/analysis"); reload(); });
+  const tile = (title, value, more) => h("div", {}, h("dt", {}, title), h("dd", {}, h("b", { class: "num" }, value), more && h("span", { class: "small soft" }, more)));
+  const Y = K?.rallies, typical = v => Number.isInteger(v) ? String(v) : v.toFixed(1);
+  const summary = R.ball && !K ? h("p", { class: "hint" }, "This match was analysed before rallies and shots were measured. ", h("button", { onclick: again }, "Analyse again"))
+    : Y?.count ? h("dl", { class: "summary" },
+      tile("Rallies", String(Y.count), `${R.shots.length} shots found`),
+      tile("Typical rally", `${typical(Y.shots)} ${Y.shots === 1 ? "shot" : "shots"}`, `${typical(Math.round(Y.seconds * 10) / 10)} seconds`),
+      tile("Longest rally", `${Y.longest} ${Y.longest === 1 ? "shot" : "shots"}`),
+      tile("Ball in play", share(Math.min(1, Y.play / length)), `${clock(Y.play)} of ${clock(length)}`),
+      Y.shots_per_minute !== null && tile("Pace", `${Math.round(Y.shots_per_minute)} shots`, "per minute of play"))
+    : null;
 
   const word = s => s[0].toUpperCase() + s.slice(1);
   const landed = Object.fromEntries(R.bounces.filter(b => b.shot !== null).map(b => [b.shot, b]));
@@ -238,6 +269,7 @@ export async function dashboardView(session, { reload, recalibrate }) {
         h("button", { onclick: recalibrate }, "Mark court again"))),
       R.moved && h("p", { class: "hint moved" }, `The camera moved after ${clock(R.moved.seconds)}, so positions after that can be about ${R.moved.metres.toFixed(1)} m off. `
         + "Cut the video there, import the second part as a new match, and mark its court."),
+      summary,
       h("div", { class: "dash" },
         h("div", {}, film,
           h("div", { class: "play" },
@@ -250,7 +282,8 @@ export async function dashboardView(session, { reload, recalibrate }) {
           choice("Map", [["Live", "live"], ["Heatmap", "heat"], ...(R.ball ? [["Shots", "shots"]] : [])], "live", v => { mode = v; update(true); }),
           choice("Players", [["Both", 2], ...names.map((n, i) => [n, i])], 2, v => { show = [v !== 1, v !== 0]; update(true); })),
         h("div", { class: "numbers" }, stats,
-          h("p", { class: "small soft" }, "Distance and speed only count the time when the position is known.",
+          h("p", { class: "small soft" }, "Distance and speed only count the time when the position is known. Top speed is held for one second, and a sprint is faster than 15 km/h.",
+            any && " “4 of 6” means 4 out of the 6 that could be judged. Shots landing too close to a line or out of sight aren't counted, and neither are serves. A deep shot lands within 3 m of the baseline, and near the middle means within 1.5 m of the court's middle line. A hitting position is behind or inside the baseline. Typical is the middle value.",
             R.ball && ` The ball was found in ${share(R.ball.found)} of the pictures, and isn't drawn in the others.`)),
         shotList)),
     ready: () => { addEventListener("keydown", keys); loop(); },

@@ -68,7 +68,8 @@ uv run tmotion gui
 ```
 
 - **Matches**: import a match video, mark the court, start the analysis and review it: the video in sync with
-  the ball, a map from above, heatmaps, a shot map, a list of shots, distance and speed.
+  the ball, a map from above, heatmaps, a shot map, a list of shots, rally length, depth and direction of shots,
+  distance and speed.
 - **Swings**: import a short video of one stroke and see the skeleton, key moments, measurements and tips.
   Compare two swings side by side, and follow each measurement from day to day.
 
@@ -96,6 +97,7 @@ uv run tmotion court match.mp4 --left-handed 2                  # for forehand a
 | `match.court.mp4` | The video beside a map of the court from above |
 | `match.court.heatmap.png` | Where each player spent time |
 | `match.court.stats.json` | Distance, speed and court zones |
+| `match.court.kpis.json` | Rallies, and how each player's shots landed |
 | `match.court.csv` | Every position in metres, marked as seen, filled in or unknown |
 | `match.court.ball.csv` | The ball in every picture, in pixels, marked in the same way |
 | `match.court.shots.csv` | Every shot: time, player, stroke and position |

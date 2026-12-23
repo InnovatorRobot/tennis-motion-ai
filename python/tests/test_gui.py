@@ -63,6 +63,8 @@ def test_from_video_to_results(client, session):
     assert len(r["players"]) == 2
     assert len(r["players"][0]["xy"]) == len(r["players"][0]["seen"]) == 20
     assert r["players"][0]["stats"]["known"] > 0.9
+    assert [p["player"] for p in r["kpis"]["players"]] == ["Player 1", "Player 2"]
+    assert client.get(session + "/files/kpis.json").status_code == 200
     part = client.get(session + "/preview.mp4", headers={"Range": "bytes=0-9"})
     assert part.status_code == 206  # browsers need this to jump in a video
     assert len(r["ball"]["xy"]) == 60

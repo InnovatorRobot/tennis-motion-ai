@@ -87,12 +87,25 @@ class PositionConfig(Strict):
 
 class MovementConfig(Strict):
     min_speed: float = 0.5  # slower is standing still, so that jitter adds no distance
-    speed_window: float = 0.5  # top speed is held for this long
+    # Top speed is held for this long. Shorter measures the feet more than the player.
+    speed_window: float = 1.0
+    sprint: float = 15 / 3.6  # faster than this counts as a sprint
 
 
 class RallyConfig(Strict):
     reach: float = 0.45  # from hand to ball at a hit, in heights of the player
     pause: float = 3.0  # seconds without a hit or bounce that end a rally
+
+
+class KpiConfig(Strict):
+    """In metres, unless it says otherwise."""
+
+    deep: float = 3.0  # a deep shot lands at most this far before the baseline
+    centre: float = 1.0  # closer to the middle than this, a player has no "own" side
+    recovered: float = 1.5  # at most this far from the middle when the opponent hits
+    min_speed: float = 0.5  # metres per second, as in MovementConfig
+    enough_seen: float = 0.8  # share of a rally in which a position is needed
+    enough_play: float = 10.0  # seconds of rallies before counting shots per minute
 
 
 class CourtConfig(Strict):
@@ -105,6 +118,7 @@ class CourtConfig(Strict):
     positions: PositionConfig = Field(default_factory=PositionConfig)
     movement: MovementConfig = Field(default_factory=MovementConfig)
     rallies: RallyConfig = Field(default_factory=RallyConfig)
+    kpis: KpiConfig = Field(default_factory=KpiConfig)
 
 
 def find_root() -> Path:
