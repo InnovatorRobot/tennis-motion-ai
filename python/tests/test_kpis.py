@@ -42,7 +42,7 @@ def test_a_known_match():
     assert r.shots_per_minute is None  # too short to say
     one, two = k.players
     assert (one.shots, one.landed.shots, one.landed.inside, one.landed.out) == (3, 2, 1, 1)
-    assert one.strokes["serve"].inside == 0  # not checked against the service box
+    assert (one.strokes["serve"].shots, one.strokes["serve"].inside) == (1, 1)
     assert (one.depth, one.deep, one.depth_of) == (pytest.approx(4), 0, 1)
     assert (two.depth, two.deep, two.depth_of) == (pytest.approx(2), 1, 1)
     assert one.directions["middle"] == 1 and two.directions["cross-court"] == 1

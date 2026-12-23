@@ -38,7 +38,7 @@ class Play:
     player: str
     shots: int = 0
     strokes: dict[str, Landed] = field(default_factory=dict)
-    # Without serves, because those must land in a smaller box, which isn't checked.
+    # Without serves, which must land in a smaller box. They are in `strokes`.
     landed: Landed = field(default_factory=Landed)
     depth: float | None = None  # metres before the baseline where the middle shot landed
     deep: int = 0  # landed close to the baseline
@@ -86,7 +86,7 @@ def measure(shots: list[Shot], bounces: list[Bounce], paths: CourtPaths, cfg: Kp
         serve = s.stroke == "serve"
         for row in (p.strokes.setdefault(s.stroke, Landed()), *([] if serve else [p.landed])):
             row.shots += 1
-            if b and not serve:
+            if b:
                 row.inside += b.call == "in"
                 row.out += b.call == "out"
                 row.unclear += b.call == "unclear"

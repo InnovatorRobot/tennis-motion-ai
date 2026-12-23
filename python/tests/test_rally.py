@@ -14,6 +14,7 @@ from tennis_motion.ball import near_play
 from tennis_motion.calibrate import calibrate
 from tennis_motion.config import PositionConfig, RallyConfig
 from tennis_motion.court import HALF_LENGTH, HALF_SINGLES
+from tennis_motion.kinematics import LAN, NOSE, RAN
 from tennis_motion.match import write_rows
 from tennis_motion.movement import to_paths
 from tennis_motion.rally import (
@@ -21,6 +22,7 @@ from tennis_motion.rally import (
     Shot,
     bounce_place,
     call,
+    call_serve,
     find_events,
     find_shots,
     steady_times,
@@ -145,6 +147,49 @@ def test_calls_admit_doubt():
     assert call(np.array([HALF_SINGLES + 1, 5.0]), 0.1) == "out"
     assert call(np.array([0.0, HALF_LENGTH + 0.1]), 0.1) == "unclear"
     assert call(np.array([HALF_SINGLES + 1, 5.0]), 0.6) == "unclear"
+
+
+@pytest.mark.parametrize(
+    ("place", "server", "said"),
+    [
+        ((-2, 5), (1.0, 0), "in"),
+        ((-2, 8), (1.0, 0), "out"),  # long, though it is inside the court
+        ((-2, 6.5), (1.0, 0), "unclear"),
+        ((2, 5), (1.0, 0), "out"),  # the wrong box
+        ((2, 5), (-1.0, 0), "in"),
+        ((2, 5), (0.1, 0), "in"),  # unsure where the serve came from
+        ((2, 5), (None, 0), "in"),
+        ((-5, 5), (1.0, 0), "out"),
+        ((0.1, 5), (1.0, 0), "unclear"),
+        ((2, -5), (-1.0, 1), "in"),  # from the other end
+        ((2, -8), (-1.0, 1), "out"),
+        ((-2, -5), (-1.0, 1), "out"),
+    ],
+)
+def test_a_serve_must_land_in_its_box(place, server, said):
+    assert call_serve(np.array(place, float), 0.1, server) == said
+
+
+@pytest.mark.parametrize(("y", "stroke", "said"), [(-12, "serve", "out"), (-6, "overhead", "in")])
+def test_only_a_serve_is_judged_by_the_service_box(y, stroke, said):
+    c = calibrate(clicks(), SIZE)
+    stand, land = (c.to_image(np.array(p, float)) for p in ((1, y), (-2, 9)))
+    n = 40
+    kp, boxes = np.full((2, n, 17, 3), np.nan), np.full((2, n, 5), np.nan)
+    x, foot = stand
+    boxes[0] = [x - 20, foot - 180, x + 20, foot, 0.9]
+    kp[0] = [x, foot - 140, 0.9]
+    kp[0, :, NOSE] = [x, foot - 170, 0.9]
+    kp[0, :, [LAN, RAN]] = [x, foot - 3, 0.9]
+    tracks = PlayerTracks(kp, boxes)
+    paths = to_paths(tracks, c, 10.0, PositionConfig())
+    events = [
+        BallEvent("hit", 1.0, 0, np.array([x, foot - 230])),
+        BallEvent("bounce", 1.6, -1, land),
+    ]
+    shots, bounces = find_shots(events, tracks, paths, c, CFG)
+    assert [s.stroke for s in shots] == [stroke]
+    assert [(b.shot, b.call) for b in bounces] == [(0, said)]
 
 
 def test_high_balls_are_serves_or_overheads():

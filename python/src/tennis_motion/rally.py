@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .config import RallyConfig
-from .court import HALF_DOUBLES, HALF_LENGTH, HALF_SINGLES, Calibration
+from .court import HALF_DOUBLES, HALF_LENGTH, HALF_SINGLES, SERVICE, Calibration
 from .kinematics import LSH, LWR, NOSE, RSH, RWR
 from .schema import BallEvent, BallPath, CourtPaths, PlayerTracks
 from .viewpoint import Viewpoint, viewpoint
@@ -21,6 +21,9 @@ from .viewpoint import Viewpoint, viewpoint
 NEAR, FAR = 0, 1
 Series = list[tuple[int, int]]
 BALL_RADIUS = 0.033
+CENTRE_LINE = 0.025  # metres from the middle of the court to the edge of the line
+SERVE_FROM = 2.0  # metres inside the baseline; whoever hits from further in isn't serving
+SERVE_SIDE = 0.4  # metres; closer to the middle, the side that someone serves from is unsure
 BALL_ERROR = 0.0025  # how far off a bounce is in the picture, as a share of its height
 
 
@@ -256,7 +259,7 @@ class Bounce:
     x: float  # metres on the court
     y: float
     error: float  # metres; about two in three bounces are closer than this
-    call: str  # "in", "out" or "unclear", against the singles court
+    call: str  # "in", "out" or "unclear": the singles court, or the box for a serve
     rally: int
     shot: int | None  # index of the shot that landed here
 
@@ -289,6 +292,23 @@ def bounce_place(
 def call(place: np.ndarray, error: float) -> str:
     """Not a line call: "unclear" whenever a line is closer than the possible error."""
     beyond = float((np.abs(place) - [HALF_SINGLES, HALF_LENGTH]).max()) - BALL_RADIUS
+    if abs(beyond) <= 2 * error:
+        return "unclear"
+    return "out" if beyond > 0 else "in"
+
+
+def call_serve(place: np.ndarray, error: float, server: tuple[float | None, int]) -> str:
+    """The same for a serve, which must land in the box diagonally across the net.
+
+    `server` is where the player stood from left to right, and at which end. Both boxes count when
+    that is unknown or too close to the middle.
+    """
+    x, end = server
+    away = place[1] * (1 if end == NEAR else -1)
+    beyond = max(abs(place[0]) - HALF_SINGLES, away - SERVICE)
+    if x is not None and abs(x) >= SERVE_SIDE:
+        beyond = max(beyond, place[0] * np.sign(x) - CENTRE_LINE)
+    beyond -= BALL_RADIUS
     if abs(beyond) <= 2 * error:
         return "unclear"
     return "out" if beyond > 0 else "in"
@@ -352,7 +372,11 @@ def find_shots(
                 across = not first and place[1] * (1 if hit_from == NEAR else -1) > -2 * error
                 shot = len(shots) - 1 if across and not landed else None
                 x, y = place.round(2).tolist()
-                bounces.append(Bounce(e.seconds, x, y, error, call(place, error), rally, shot))
+                if shot is not None and shots[shot].stroke == "serve":
+                    said = call_serve(place, error, (shots[shot].x, hit_from))
+                else:
+                    said = call(place, error)
+                bounces.append(Bounce(e.seconds, x, y, error, said, rally, shot))
                 landed |= across
                 continue
             player = (
@@ -361,7 +385,8 @@ def find_shots(
             k = min(int(e.seconds * fps + 0.5), paths.xy.shape[1] - 1)
             at = paths.xy[player, k]
             x, y = at.round(2).tolist() if np.isfinite(at).all() else (None, None)
-            stroke = stroke_of(e, tracks, fps, hands[player], first)
+            back = y is None or abs(y) > HALF_LENGTH - SERVE_FROM
+            stroke = stroke_of(e, tracks, fps, hands[player], first and back)
             shots.append(Shot(e.seconds, player, stroke, x, y, rally))
             first, landed, hit_from = False, False, e.end
     return shots, bounces

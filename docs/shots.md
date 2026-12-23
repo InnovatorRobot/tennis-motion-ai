@@ -27,7 +27,7 @@ A bounce on the side of the player who hit the ball isn't counted as where the s
 |---|---|
 | Typical rally | The middle value of shots and seconds over all rallies. Shots that weren't found are missing |
 | Ball in play | From the first to the last hit or bounce of each rally, as a share of the video |
-| Landed in | Of the shots that were clearly in or out. Serves are left out |
+| Landed in | Of the shots that were clearly in or out. Serves have their own row |
 | Deep shots, typical landing | A deep shot lands within 3 m of the baseline. Shots that are out are left out |
 | Cross-court, down the line, middle | From where the player stood to where the ball landed. The middle third is "middle". A shot to a side by someone standing in the middle has no name |
 | Typical hitting position | The middle distance behind or inside the baseline when hitting |
@@ -41,7 +41,11 @@ name that is wrong or missing, so they mean little for a few rallies.
 ## "In", "out" and "unclear"
 
 This is an estimate and not a line call. It uses the singles court. It says "unclear" when a line is closer than
-twice the possible error. Service boxes aren't checked, so a serve that is long can count as in.
+twice the possible error.
+
+A serve must land in the box diagonally across the net. The side follows from where the server stood. Within 0.4 m of
+the middle that is unsure, and then both boxes count. The clips hold only one serve whose bounce was seen, so this was
+mostly tested on made-up serves. A serve into the net isn't recognized, and a missed first shot hides a serve.
 
 ## How well it works
 
@@ -77,7 +81,8 @@ never disappears behind a player.
 - **Bounces are missed** when the ball is lost at that moment, mostly behind a player or the net.
 - **A smash can be named forehand.**
 - **Balls into the net** aren't recognized as such.
-- **The first shot of a rally** is only called a serve when it was hit above the head.
+- **The first shot of a rally** is only called a serve when it was hit above the head, and from at most 2 m inside
+  the baseline.
 
 ## When the camera moves
 

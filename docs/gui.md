@@ -86,5 +86,4 @@ as the analysis, which keeps the map in sync.
 
 - A filter by stroke on the shot map.
 - Swings taken from a match video by themselves. For now, cut out one swing and import it.
-- Measurements for backhands and serves.
 - The exported files say "Player 1" and "Player 2" instead of the names.
