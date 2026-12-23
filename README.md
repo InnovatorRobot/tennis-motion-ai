@@ -103,7 +103,7 @@ uv run tmotion court match.mp4 --left-handed 2                  # for forehand a
 | `match.court.shots.csv` | Every shot: time, player, stroke and position |
 | `match.court.bounces.csv` | Every bounce: place in metres, possible error, and in, out or unclear |
 
-Mark at least 4 court points, and preferably 8 or more, so that the calibration can measure its own
+`tmotion calibrate <video> --find` finds the court lines by itself. To do it by hand, mark at least 4 court points, and preferably 8 or more, so that the calibration can measure its own
 error and correct a curved lens. Calibrate again if the camera moves or zooms.
 
 **This was only tried on a few short clips from television**, not on amateur video. There, the ball was found

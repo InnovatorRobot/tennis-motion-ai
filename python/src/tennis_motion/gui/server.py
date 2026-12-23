@@ -22,7 +22,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..calibrate import MIN_POINTS, calibrate
 from ..court import LANDMARKS, LINES, Calibration
-from ..video import frame_at
+from ..find_court import find_court
+from ..video import frame_at, spread_frames
 from ..viewpoint import advice, viewpoint
 from .items import Store, video_facts, video_suffix
 from .jobs import Jobs
@@ -269,6 +270,15 @@ class Sessions(Items):
             s.set_calibration(c)
         return JSONResponse(describe_calibration(c))
 
+    def find(self, request: Request) -> Response:
+        """Look for the court lines. The result is a proposal, so nothing is saved."""
+        s = self.item(request)
+        if not s.video:
+            raise ValueError("Add a video first.")
+        frames = spread_frames(s.video)
+        size = (frames[0].shape[1], frames[0].shape[0])
+        return JSONResponse(describe_calibration(calibrate(find_court(frames), size)))
+
     async def copy_calibration(self, request: Request) -> Response:
         s = self.item(request, change=True)
         c = self.store.get(str((await request.json()).get("from"))).calibration
@@ -291,6 +301,7 @@ class Sessions(Items):
             *super().routes(),
             Route("/api/court", self.court),
             Route(one + "/calibration", self.fit, methods=["POST"]),
+            Route(one + "/calibration/found", self.find),
             Route(one + "/calibration/copy", self.copy_calibration, methods=["POST"]),
             Route(one + "/files/{name}", self.download),
         ]

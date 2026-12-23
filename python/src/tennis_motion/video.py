@@ -137,6 +137,18 @@ def frame_at(path: Path, seconds: float = 0) -> np.ndarray:
     return frame
 
 
+def spread_frames(path: Path, count: int = 7) -> list[np.ndarray]:
+    """Pictures from all over the video. Together they show the ground behind moving people."""
+    seconds = video_info(path).seconds
+    out = [frame_at(path)]
+    for i in range(1, count):
+        try:
+            out.append(frame_at(path, seconds * i / count))
+        except ValueError:  # a damaged or shorter video than it says
+            break
+    return out
+
+
 def extract_pose(
     path: Path,
     model: PoseModel,

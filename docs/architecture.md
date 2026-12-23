@@ -24,7 +24,8 @@ video. The CLI and the app are thin layers on top.
 
 ## Court calibration
 
-`calibrate.py` turns clicked court points into a `Calibration`, saved as one JSON file per camera.
+`find_court.py` looks for the court lines and proposes the points; the user checks or corrects them.
+`calibrate.py` turns court points into a `Calibration`, saved as one JSON file per camera.
 `court.py` holds the court's size and the mapping, for any stage to import, like `kinematics.py`.
 A calibration describes a camera and not an experiment, so it isn't part of the config.
 

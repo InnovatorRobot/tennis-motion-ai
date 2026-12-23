@@ -132,23 +132,26 @@ def calibrate(
         Path | None, typer.Option("--points", "-p", help="The file saved by the click page")
     ] = None,
     at: Annotated[float, typer.Option(help="Use the picture at this many seconds")] = 0,
+    find: Annotated[bool, typer.Option("--find", help="Find the court lines by itself")] = False,
 ) -> None:
-    """Map a fixed camera to the court. Run it without --points first, to mark the court."""
+    """Map a fixed camera to the court. Use --find, or run it without options to mark the court."""
     import cv2
 
     from . import calibrate as cal
-    from .video import frame_at
+    from .find_court import find_court
+    from .video import frame_at, spread_frames
     from .viewpoint import advice, viewpoint
 
     frame = frame_at(video, at)
-    if points is None:
+    if points is None and not find:
         page = video.with_suffix(".court.html")
         cal.write_click_page(frame, page)
         print(f"Open {page} in a browser, mark the court and save the points. Then run:")
         print(f'  tmotion calibrate "{video}" --points <the saved court-points.json>')
         return
     size = (frame.shape[1], frame.shape[0])
-    c = cal.calibrate(cal.read_points(points, size), size)
+    marked = cal.read_points(points, size) if points else find_court(spread_frames(video))
+    c = cal.calibrate(marked, size)
     out, picture = video.with_suffix(".court.json"), video.with_suffix(".court.jpg")
     c.save(out)
     if not cv2.imwrite(str(picture), cal.draw_court(frame, c)):

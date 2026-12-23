@@ -48,3 +48,16 @@ longer, and wasn't measured again since the analysis changed.
 - **Low view from a corner:** only in simulation. There, the far player was typically 0.3 m off at 1.5 m height and
   0.2 m at 3 m. This is optimistic: the net didn't hide any feet, and no feet were lifted.
 - **Not tested:** a real recording from an iPhone.
+
+## Finding the court lines
+
+The app looks for the lines when you open "Mark the court". Check that the yellow lines cover the real ones.
+
+| Tried on | Found | Difference |
+|---|---|---|
+| 6 television clips, hard court and clay | 6 of 6 | Typically 3 to 7 cm from points marked by hand |
+| 20 simulated corner views, 1.5 to 4.5 m high | 20 of 20 | Near half at most 9 cm in 19 of them, 28 cm in one. Far half up to 1.1 m |
+| 36 harder simulated views: faded lines, shadows, a second court, 1x lens | 35 of 36 | Near half at most 15 cm |
+| 6 simulated views and 6 gym videos without a tennis court | None, as it should be | |
+
+It hasn't been tried on a real phone recording yet. White lines of other sports on the same court could mislead it.

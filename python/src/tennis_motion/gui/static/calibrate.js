@@ -9,6 +9,7 @@ export async function calibrateView(session, done) {
   const points = { ...session.calibration?.points }, img = new Image();
   const [W, H] = session.video.size;
   let current = names.find(n => !points[n]) ?? names[0], fit = session.calibration;
+  let looking = false, found = false;
   let turn = 0, mouse = [W / 2, H / 2], timer;
 
   const picture = h("canvas", { class: "picture", tabIndex: 0, width: W, height: H,
@@ -21,6 +22,8 @@ export async function calibrateView(session, done) {
     done();
   }) }, "Use this court");
   const remove = h("button", { onclick: () => { delete points[current]; changed(); } }, "Remove point");
+
+  const again = h("button", { onclick: () => look() }, "Find the lines for me");
 
   function drawPicture() {
     const c = picture.getContext("2d"), s = W / 500;
@@ -56,7 +59,7 @@ export async function calibrateView(session, done) {
   }
   function draw() {
     drawPicture(); drawPlan(); drawZoom();
-    ask.textContent = (points[current] ? "Selected: " : "Click: ") + label(current);
+    ask.textContent = looking && !Object.keys(points).length ? "Looking for the court" : found ? "Check the court" : (points[current] ? "Selected: " : "Click: ") + label(current);
     remove.disabled = !points[current];
     save.disabled = !fit;
     tips.replaceChildren(...(fit?.advice ?? []).map(t => h("p", { class: "hint small" }, t)));
@@ -64,6 +67,7 @@ export async function calibrateView(session, done) {
 
   /** The points changed: fit them again on the server, after a short pause. */
   function changed() {
+    found = false;
     fit = null; draw();
     const count = Object.keys(points).length, mine = ++turn;
     clearTimeout(timer);
@@ -83,10 +87,33 @@ export async function calibrateView(session, done) {
   }
   function describe() {
     const n = Object.keys(points).length, cm = v => Math.round(v * 100) + " cm";
-    state.textContent = fit.error === null
+    state.textContent = found
+      ? `Found ${n} points. Check that the yellow lines cover the real ones. To correct a point, choose it on the map and click its right place.`
+      : fit.error === null
       ? `The lines fit ${n} points. Mark 8 or more to measure the error.`
       : `Typical error ${cm(fit.error)} with ${n} points. Largest: ${cm(fit.worst.error)} at ${label(fit.worst.name)}. Check that the yellow lines cover the real ones.`;
     if (fit.height) state.textContent += ` Camera height: about ${fit.height.toFixed(1)} m.`;
+  }
+  /** Let the app look for the lines. Whatever the user does in the meantime goes first. */
+  async function look() {
+    const mine = ++turn;
+    clearTimeout(timer);
+    looking = true; again.disabled = true;
+    ask.textContent = "Looking for the court";
+    state.textContent = "This takes a few seconds. You can also start clicking.";
+    let c = null, problem = "";
+    try { c = await api("GET", `/sessions/${session.id}/calibration/found`); } catch (e) { problem = e.message; }
+    looking = false; again.disabled = false;
+    if (mine !== turn) return;
+    if (c) {
+      for (const n of names) delete points[n];
+      Object.assign(points, c.points);
+      fit = c; found = true;
+      current = names.find(n => points[n]);
+      mouse = points[current];
+      describe();
+    } else state.textContent = problem;
+    draw();
   }
   const spot = e => {
     const r = picture.getBoundingClientRect();
@@ -140,13 +167,13 @@ export async function calibrateView(session, done) {
   return {
     el: h("div", {},
       h("div", { class: "top" }, h("div", {}, h("h1", {}, "Mark the court"),
-        h("p", { class: "soft" }, "Click each point where the lines meet, on their outer edge. Skip points that you can't see. “Near” is the end closest to the camera."))),
+        h("p", { class: "soft" }, "The app looks for the lines itself. You can also click each point where the lines meet, on their outer edge, and skip points that you can't see. “Near” is the end closest to the camera."))),
       h("div", { class: "calibrate" },
         h("div", { class: "side" }, picture, h("label", { class: "small" }, h("span", {}, "Picture at ", time), slider)),
         h("div", { class: "side" }, ask, zoom, h("div", { class: "row" },
-          h("button", { onclick: () => { next(); draw(); } }, "Skip"), remove), state, tips, save, plan, same))),
+          h("button", { onclick: () => { next(); draw(); } }, "Skip"), remove, again), state, tips, save, plan, same))),
     ready: () => {
-      if (fit) { describe(); draw(); } else changed();
+      if (fit) { describe(); draw(); } else if (Object.keys(points).length) changed(); else { draw(); look(); }
       addEventListener("resize", draw);
     },
     leave: () => { turn++; clearTimeout(timer); removeEventListener("resize", draw); },
