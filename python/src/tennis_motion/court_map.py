@@ -17,7 +17,7 @@ from .video import read_frames
 COLORS = [(40, 150, 255), (255, 190, 70)]  # BGR: orange and blue
 BALL = (90, 255, 230)
 BALL_TRAIL = 0.5  # seconds
-HALF_W, HALF_H = HALF_DOUBLES + 3.5, HALF_LENGTH + 5  # metres shown around the net
+HALF_W, HALF_H = HALF_DOUBLES + 4.5, HALF_LENGTH + 7  # metres shown around the net
 
 
 def to_map(xy: np.ndarray, scale: float) -> np.ndarray:

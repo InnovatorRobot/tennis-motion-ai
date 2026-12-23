@@ -62,7 +62,7 @@ export function sharp(canvas, ratio) {
 }
 
 export const COLORS = ["#ee7d1b", "#2f86dc"];
-export const HALF_W = 9, HALF_H = 17; // metres shown around the middle of the net
+export const HALF_W = 10, HALF_H = 19; // metres shown around the middle of the net
 
 export function drawCourt(c, w, lines) {
   const s = w / (2 * HALF_W), at = ([x, y]) => [(x + HALF_W) * s, (HALF_H - y) * s];
