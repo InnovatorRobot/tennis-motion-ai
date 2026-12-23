@@ -15,6 +15,8 @@ class SweepSegmenter(SwingSegmenter):
     speed spike. All times are in seconds.
     """
 
+    way = -1  # the side of the backswing, as the sign of x
+
     def __init__(
         self,
         half_window: float = 0.2,
@@ -31,7 +33,7 @@ class SweepSegmenter(SwingSegmenter):
     def segment(self, swing: Swing) -> Phases:
         j, fps, T = swing.joints, swing.fps, len(swing.joints)
         # A right-hander facing the camera has the racket side on image left (smaller x).
-        side = -(j[:, RWR, 0] - hips(j)[:, 0])
+        side = self.way * (j[:, RWR, 0] - hips(j)[:, 0])
         k = max(1, int(self.half_window * fps))
         if 4 * k > T:
             raise SwingError("The clip is too short to contain a whole swing.")
@@ -52,3 +54,10 @@ class SweepSegmenter(SwingSegmenter):
         level = low + self.end_level * max(side[peak] - low, 0)
         end = max(peak + 1, peak + int(np.flatnonzero(side[peak : b + 1] <= level)[0]))
         return Phases(start, back_end, peak, min(end, T - 1))
+
+
+@SEGMENTERS.register("sweep_backhand")
+class BackhandSweep(SweepSegmenter):
+    """The same sweep the other way. Works for one and two hands, which move together."""
+
+    way = 1

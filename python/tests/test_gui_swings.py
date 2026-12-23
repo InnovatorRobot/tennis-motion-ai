@@ -4,10 +4,8 @@ import pytest
 from conftest import FakePose
 from test_gui import connect, wait
 
-from tennis_motion import experiment as ex
-from tennis_motion.config import load_config
-from tennis_motion.gui import swings
 from tennis_motion.metrics import METRICS
+from tennis_motion.schema import MOMENTS
 
 INFO = {"player": "Alex", "date": "2026-12-01"}
 
@@ -17,13 +15,6 @@ def client(home):
     c = connect(home / "data")
     yield c
     c.app.state.jobs.stop()
-
-
-@pytest.fixture
-def trained(home):
-    cfg = load_config(home / "configs" / "baseline.yaml")
-    ex.extract(cfg)
-    ex.promote(ex.run(cfg))
 
 
 def add(client, path, **info):
@@ -42,7 +33,7 @@ def test_a_forehand_gets_everything_the_old_app_showed(client, home, trained):
     r = client.get(url + "/results").json()
     # Resampled from the start of the video, which leaves out the last instant.
     assert len(r["pixels"]) == len(r["speed"]) == 74
-    assert [m["name"] for m in r["moments"]] == list(swings.MOMENTS)
+    assert [m["name"] for m in r["moments"]] == list(MOMENTS["forehand"])
     for i in range(4):
         assert client.get(f"{url}/moments/{i}").content[:2] == b"\xff\xd8"  # a jpg
     assert client.get(url + "/moments/4").status_code == 404
@@ -50,7 +41,7 @@ def test_a_forehand_gets_everything_the_old_app_showed(client, home, trained):
 
     model = client.get("/api/model").json()
     assert model["about"]["players"] == 6
-    usable = {m["key"] for m in model["measurements"] if m["used_for_tips"]}
+    usable = {m["key"] for m in model["kinds"]["forehand"] if m["used_for_tips"]}
     assert {t["key"] for t in s["tips"]} <= usable
     listed = client.get("/api/swings").json()[0]
     assert listed["values"] == s["values"]  # the progress page reads only the list
@@ -64,12 +55,38 @@ def test_tips_match_the_analyzer(client, home, trained):
     assert s["tips"] == [{"key": f.key, "tip": f.tip} for f in a.findings if f.tip]
 
 
-def test_other_strokes_have_no_measurements(client, home, trained):
+def test_a_serve_has_its_own_moments_and_measurements(client, home, trained):
     url, s = add(client, home / "serve_1_0.avi")
-    assert (s["found"], s["values"], s["tips"]) == ("serve", {}, [])
+    model = client.get("/api/model").json()
+    assert (s["found"], s["kind"]) == ("serve", "serve")
+    assert set(s["values"]) <= {m["key"] for m in model["kinds"]["serve"]}
+    assert "contact_height" in s["values"] and "stance" not in s["values"]
     r = client.get(url + "/results").json()
-    assert r["moments"] == []
-    assert 0 < r["peak"] < 2.5
+    assert [m["name"] for m in r["moments"]] == list(MOMENTS["serve"])
+    assert r["peak"] == r["moments"][2]["seconds"]
+
+
+def test_the_racket_arm_is_found_from_all_swings_of_a_player(client, home, trained):
+    url, s = add(client, home / "forehand_1_0.avi")
+    assert (s["arm"], s["arm_found"]) == ("auto", "right")
+    folder = home / "data" / "swings" / s["id"]
+    analysis = json.loads((folder / "analysis.json").read_text())
+    # Pretend that this swing was hard to read, so that the app has to ask.
+    analysis.update(arm_evidence=-9, arm_found="left", arm_sure=False)
+    (folder / "analysis.json").write_text(json.dumps(analysis))
+    assert not client.get(url).json()["arm_sure"]
+    _, other = add(client, home / "forehand_1_1.avi")
+    assert other["arm_found"] == "left"  # the evidence of both swings together
+    _, stranger = add(client, home / "forehand_1_1.avi", player="Robin")
+    assert stranger["arm_found"] == "right"
+    # The user's answer wins from then on, also for this player's next swings.
+    assert client.patch(url, json={"arm": "right"}).json()["status"] == "needs analysis"
+    client.post(url + "/analysis")
+    assert wait(client, url)["arm_found"] == "right"
+    _, third = add(client, home / "serve_1_0.avi")
+    assert (third["arm_found"], third["arm_sure"]) == ("right", True)
+    _, m = add(client, home / "forehand_1_1.avi", player="Kim", mirrored=True)
+    assert m["arm_found"] == "left"
 
 
 def test_without_a_trained_model(client, home):
@@ -86,7 +103,7 @@ def test_changing_the_arm_needs_a_new_analysis_but_a_new_name_does_not(client, h
     calls = []
     detect = FakePose.detect
     monkeypatch.setattr(FakePose, "detect", lambda *a: calls.append(1) or detect(*a))
-    url, s = add(client, home / "forehand_1_0.avi", stroke="forehand")
+    url, s = add(client, home / "forehand_1_0.avi", stroke="forehand", arm="right")
     assert client.patch(url, json={"player": "Robin", "date": "2026-11-30"}).json()["found"]
     # The other arm in a mirrored video is the same arm in the picture.
     assert client.patch(url, json={"arm": "left", "mirrored": True}).json()["found"]
@@ -124,7 +141,7 @@ def test_a_better_model_changes_the_ranges_of_old_swings(client, home, trained):
     _, s = add(client, home / "forehand_1_0.avi")
     file = home / "artifacts" / "default" / "reference.json"
     ref = json.loads(file.read_text())
-    for r in ref.values():
+    for r in ref["forehand"].values():
         r.update(low=1e6, high=2e6, usable=True)
     file.write_text(json.dumps(ref))
     later = client.get("/api/swings/" + s["id"]).json()

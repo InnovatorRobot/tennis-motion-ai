@@ -4,7 +4,7 @@
                      video.<ext>            the imported video
                      preview.mp4            the video in a format that browsers can play
                      pose-<settings>.npz    the found skeleton, to try other settings quickly
-                     moment-<n>.jpg         pictures of the key moments, for forehands
+                     moment-<n>.jpg         pictures of the key moments
                      analysis.json          written last, so it exists only for a complete analysis
 
 The measurements are stored without judging them. The expert ranges come from the trained model when
@@ -24,29 +24,44 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..analyzer import Analysis, SwingAnalyzer, default_bundle
 from ..config import find_root, load_config
 from ..feedback import compare_to_reference
+from ..hands import SURE
 from ..kinematics import BONES, hand_speed, peak_frame
 from ..metrics import METRICS, compute_metrics
-from ..schema import PoseSequence
+from ..reference import for_kind
+from ..schema import MOMENTS, PoseSequence, kind_of
 from ..video import extract_pose, key_frames
 from .items import Item, write_json
 from .jobs import Job, prepare_preview
 
 MAX_SECONDS = 60
-MOMENTS = ("Start", "End of backswing", "Peak speed", "Finish")
+KINDS = {  # what the page calls it, and which measurements fit
+    "forehand": "forehand",
+    **{kind_of("backhand", n): "backhand" for n in (None, 1, 2)},
+    "serve": "serve",
+}
+
+
+def other(arm: str) -> str:
+    return {"right": "left", "left": "right"}.get(arm, arm)
 
 
 class SwingInfo(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     player: str = Field(min_length=1, max_length=60)
     date: date
-    arm: Literal["right", "left"] = "right"
+    arm: Literal["auto", "right", "left"] = "auto"
     mirrored: bool = False
     stroke: Literal["auto", "forehand", "backhand", "serve"] = "auto"
 
     @property
     def hand(self) -> str:
         """The racket hand as it appears in the video."""
-        return {"right": "left", "left": "right"}[self.arm] if self.mirrored else self.arm
+        return other(self.arm) if self.mirrored else self.arm
+
+    @property
+    def settings(self) -> tuple[Any, ...]:
+        """Another analysis is needed when these change."""
+        return self.hand, self.stroke, self.arm == "auto" and self.mirrored
 
 
 class SwingItem(Item):
@@ -79,10 +94,19 @@ def model() -> dict[str, Any]:
             "clips": r["clips"],
             "players": r["players"],
         }
-    measurements = []
+    return {
+        "about": about,
+        "kinds": {k: measurements(for_kind(reference, k), stroke) for k, stroke in KINDS.items()},
+    }
+
+
+def measurements(reference: dict[str, Any], stroke: str) -> list[dict[str, Any]]:
+    out = []
     for key, m in METRICS.items():
+        if stroke not in m.strokes:
+            continue
         ref = reference.get(key)
-        measurements.append(
+        out.append(
             {
                 "key": key,
                 "label": m.label,
@@ -92,16 +116,41 @@ def model() -> dict[str, Any]:
                 "used_for_tips": bool(ref and ref["usable"]),
             }
         )
-    return {"about": about, "measurements": measurements}
+    return out
 
 
-def tips(values: dict[str, float]) -> list[dict[str, str]]:
+def tips(values: dict[str, float], kind: str) -> list[dict[str, str]]:
     if not trained():
         return []
     reference = json.loads((default_bundle() / "reference.json").read_text(encoding="utf-8"))
     known = {k: v for k, v in values.items() if k in METRICS}
-    found = compare_to_reference(known, reference)
+    found = compare_to_reference(known, for_kind(reference, kind))
     return [{"key": f.key, "tip": f.tip} for f in found if f.tip]
+
+
+def find_arm(item: SwingItem, own: float | None) -> tuple[str | None, bool]:
+    """The player's racket arm, and whether that is sure.
+
+    `own` is the evidence of this swing, above 0 for the right arm. Other swings of the same player
+    help. An arm that the user chose for one of them settles it.
+    """
+    total, seen = own or 0.0, own is not None
+    chosen = []
+    for f in item.folder.parent.glob(f"*/{SwingItem.file}"):
+        try:
+            s = SwingItem(f.parent)
+            info, a = s.info, s.analysis()
+        except (ValueError, KeyError, OSError):  # a damaged item doesn't matter here
+            continue
+        if s.id == item.id or info.player != item.info.player:
+            continue
+        if info.arm != "auto":
+            chosen.append((s.created, info.arm))
+        elif a and a.get("arm_evidence") is not None:
+            total, seen = total + a["arm_evidence"], True
+    if chosen:
+        return max(chosen)[1], True
+    return ("right" if total > 0 else "left") if seen else None, abs(total) >= SURE
 
 
 def analyze_swing(item: SwingItem, job: Job) -> None:
@@ -122,11 +171,21 @@ def analyze_swing(item: SwingItem, job: Job) -> None:
     else:
         seq = extract_pose(item.video, analyzer.pose, analyzer.tracker, progress)
         seq.save(cache)
-    a = analyzer.sequence(seq, info.hand, info.stroke)
+    evidence = analyzer.find_hand(seq)
+    if evidence is not None and info.mirrored:
+        evidence = -evidence
+    hand, sure = info.hand, True
+    if info.arm == "auto":
+        arm, sure = find_arm(item, evidence)
+        if arm:
+            hand = other(arm) if info.mirrored else arm
+    a = analyzer.sequence(seq, hand, info.stroke)
     progress(1.0)  # last chance to cancel
     for i, (_, picture) in enumerate(key_frames(item.video, a)):
         cv2.imwrite(str(item.folder / f"moment-{i}.jpg"), picture)
-    write_json(item.results, as_json(a))
+    out = as_json(a)
+    arm = other(a.swing.hand) if info.mirrored else a.swing.hand
+    write_json(item.results, {**out, "arm_found": arm, "arm_evidence": evidence, "arm_sure": sure})
 
 
 def as_json(a: Analysis) -> dict[str, Any]:
@@ -135,10 +194,13 @@ def as_json(a: Analysis) -> dict[str, Any]:
     moments = []
     if a.phases:
         times = a.phases.as_dict().values()
-        moments = [{"name": n, "seconds": t / fps} for n, t in zip(MOMENTS, times, strict=True)]
-    values = compute_metrics(a.swing, a.phases) if a.phases else {}
+        moments = [
+            {"name": n, "seconds": t / fps} for n, t in zip(MOMENTS[a.stroke], times, strict=True)
+        ]
+    values = compute_metrics(a.swing, a.phases, a.stroke) if a.phases else {}
     return {
         "stroke": a.stroke,
+        "kind": a.kind or a.stroke,
         "fps": fps,
         "size": a.size,
         "pixels": np.round(a.swing.pixels, 1).tolist(),

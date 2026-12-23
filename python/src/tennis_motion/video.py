@@ -13,7 +13,7 @@ import numpy as np
 
 from .kinematics import BONES
 from .pose import PoseModel
-from .schema import PoseSequence
+from .schema import MOMENTS, PoseSequence
 from .tracking import PlayerTracker
 
 if TYPE_CHECKING:
@@ -139,7 +139,7 @@ def draw(frame: np.ndarray, a: Analysis, i: int) -> np.ndarray:
         cv2.line(frame, pts[p], pts[q], color, thick + racket, cv2.LINE_AA)
     trail = a.swing.pixels[max(0, i - 12) : i + 1, max(arm)].astype(int)
     cv2.polylines(frame, [trail.reshape(-1, 1, 2)], False, (60, 60, 255), thick, cv2.LINE_AA)
-    text = a.phases.name_at(i) if a.phases else a.stroke.title()
+    text = a.phases.name_at(i, a.stroke) if a.phases else a.stroke.title()
     scale = frame.shape[0] / 500
     at = (int(14 * scale), int(36 * scale))
     for color, t in (((0, 0, 0), thick + 3), ((255, 255, 255), thick)):
@@ -199,12 +199,8 @@ def key_frames(src: Path, a: Analysis) -> list[tuple[str, np.ndarray]]:
     """One annotated picture per phase boundary."""
     if not a.phases:
         return []
-    names = {
-        "start": "Start",
-        "back_end": "End of backswing",
-        "peak": "Peak speed",
-        "end": "Finish",
-    }
-    marks = [(round(i / a.swing.fps * a.fps), i, names[k]) for k, i in a.phases.as_dict().items()]
+    at = a.phases.as_dict().values()
+    names = zip(at, MOMENTS[a.stroke], strict=True)
+    marks = [(round(i / a.swing.fps * a.fps), i, name) for i, name in names]
     frames = list(read_frames(src))
     return [(name, draw(frames[min(t, len(frames) - 1)].copy(), a, i)) for t, i, name in marks]

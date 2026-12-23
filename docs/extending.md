@@ -58,16 +58,21 @@ a config changes the pose model or tracker.
 
 ## Add a metric
 
-Write one function in `metrics/forehand.py`, and its tips in `feedback/tips.yaml`:
+Write one function in `metrics/forehand.py`, `backhand.py` or `serve.py`, and its tips in `feedback/tips.yaml`:
 
 ```python
-@metric("Hand height at peak speed", "torso")
+@metric("Hand height at peak speed", "torso", ("forehand", "backhand"))
 def peak_height(c: MetricContext) -> float:
     return c.j[c.peak, RWR, 1] - c.hips[c.peak, 1]
 ```
 
-Run `tmotion run`, then check the new metric's `repeatability`, `auc` and `usable` in the run's
+The last argument lists the strokes it fits. Run `tmotion run`, then check the new metric's `repeatability`, `auc` and `usable` in the run's
 `bundle/reference.json`.
+
+## Add a stroke
+
+Register a segmenter that returns `Phases`, and name it under `segmenters` in the config. Name its moments in
+`MOMENTS` and `PARTS` in `schema.py`, write its metrics and tips, and let the dataset return clips of it.
 
 ## Change a shared algorithm
 

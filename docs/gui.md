@@ -38,13 +38,15 @@ Marks on a timeline are shots. Click a time in the list of shots to see it. The 
 - **Swings** lists every swing. Tick two of them to compare, or delete one with all its files.
 - **One swing** shows the skeleton on the video, the racket-hand speed, the four key moments, the
   measurements and the tips. A wrong stroke or racket arm can be corrected here.
-- **Compare** plays two swings side by side, lined up at peak hand speed, with the difference in each
-  measurement.
-- **Progress** shows each measurement of one player over the days, with the expert range behind it. The line
+  The app finds the racket arm itself, and asks when it isn't sure.
+- **Compare** plays two swings side by side, lined up at peak hand speed or at the contact of a serve, with the difference in each
+  measurement. Both have to be the same stroke for that.
+- **Progress** shows each measurement of one player and stroke over the days, with the expert range behind it. The line
   follows the middle value of each day, because one swing says little.
 
-Only forehands have key moments, measurements and tips so far. Without a trained model (see the README), the
-user picks the stroke, and there are no expert ranges or tips.
+Forehands, one- and two-handed backhands and serves each have their own measurements and expert ranges.
+Without a trained model (see the README), the user picks the stroke, and there are no expert ranges or tips.
+The wording of the tips is a draft that no coach has checked.
 
 ## Decisions
 

@@ -73,9 +73,30 @@ class Swing:
     visible: float  # share of body keypoints that were detected
 
 
+def kind_of(stroke: str, hands: int | None) -> str:
+    """Strokes that need their own expert reference."""
+    names = {1: "one-handed backhand", 2: "two-handed backhand"}
+    return names.get(hands, stroke) if stroke == "backhand" else stroke
+
+
+# What the four frames in Phases are called, and what happens between them.
+_GROUND = ("Start", "End of backswing", "Peak speed", "Finish")
+_GROUND_PARTS = ("Backswing", "Forward swing", "Peak speed")
+MOMENTS = {
+    "forehand": _GROUND,
+    "backhand": _GROUND,
+    "serve": ("Start of toss", "Trophy position", "Contact", "Finish"),
+}
+PARTS = {
+    "forehand": _GROUND_PARTS,
+    "backhand": _GROUND_PARTS,
+    "serve": ("Toss", "Upward swing", "Contact"),
+}
+
+
 @dataclass(frozen=True)
 class Phases:
-    """Frame indices into a Swing."""
+    """Frame indices into a Swing. MOMENTS has their names for each stroke."""
 
     start: int
     back_end: int
@@ -85,15 +106,16 @@ class Phases:
     def as_dict(self) -> dict[str, int]:
         return asdict(self)
 
-    def name_at(self, i: int) -> str:
+    def name_at(self, i: int, stroke: str = "forehand") -> str:
+        back, forward, peak = PARTS[stroke]
         if i < self.start:
             return "Ready"
         if i < self.back_end:
-            return "Backswing"
+            return back
         if i < self.peak - 1:
-            return "Forward swing"
+            return forward
         if i <= self.peak + 1:
-            return "Peak speed"
+            return peak
         return "Follow-through" if i <= self.end else "Recovery"
 
 
@@ -107,6 +129,7 @@ class Clip:
     player: str  # used to keep a player out of both train and test
     expert: bool | None = None
     group: str = ""  # finer label, such as a stroke variant; used for repeatability
+    hands: int | None = None  # 1 or 2 hands on the racket, for backhands
 
 
 @dataclass(frozen=True)

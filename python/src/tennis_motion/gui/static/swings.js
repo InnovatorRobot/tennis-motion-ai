@@ -3,7 +3,9 @@ import { act, api, choice, h, notice, plainDate, upload } from "./util.js";
 
 export const STROKES = { auto: "Recognize it", forehand: "Forehand", backhand: "Backhand", serve: "Serve" };
 const COLORS = ["#d9680a", "#2a78d6"], ARM = "#ffc400", BODY = "#7fe08a";
-export const swingTitle = s => `${STROKES[s.found] ?? (s.stroke === "auto" ? "Swing" : STROKES[s.stroke])}, ${s.player}, ${plainDate(s.date)}`;
+const KINDS = { "one-handed backhand": "One-handed backhand", "two-handed backhand": "Two-handed backhand" };
+const kindName = k => KINDS[k] ?? STROKES[k];
+export const swingTitle = s => `${kindName(s.kind ?? s.found) ?? (s.stroke === "auto" ? "Swing" : STROKES[s.stroke])}, ${s.player}, ${plainDate(s.date)}`;
 const added = s => "Added " + new Date(s.created).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const digits = m => m.unit === "°" ? 0 : 2;
 const number = (m, v) => v === undefined || v === null ? "Unknown" : v.toFixed(digits(m));
@@ -48,7 +50,7 @@ export async function swingsView(reload) {
   const add = h("a", { class: "button main", href: "#/swings/new" }, "New swing");
   if (!all.length) {
     return { el: h("div", { class: "side" }, h("div", { class: "empty" }, h("h1", {}, "Look closely at one swing"),
-      h("p", {}, "Import a short video of a single swing. You get the skeleton, the key moments and, for forehands, measurements that you can compare with experts and with your earlier swings."),
+      h("p", {}, "Import a short video of a single swing. You get the skeleton, the key moments and measurements that you can compare with experts and with your earlier swings."),
       h("p", { class: "soft" }, "Film from the front, with the whole body in view. Videos stay on this computer."), add), modelNote(model)) };
   }
   return { el: h("div", { class: "side" },
@@ -65,7 +67,7 @@ function swingFields(s, model, known = []) {
       h("label", {}, "Date", h("input", { name: "date", type: "date", required: true, value: s.date }))),
     h("div", { class: "pair" },
       h("label", {}, "Stroke", h("select", { name: "stroke" }, Object.entries(STROKES).filter(([k]) => model.about || k !== "auto").map(([k, v]) => h("option", { value: k, selected: k === s.stroke }, v)))),
-      h("label", {}, "Racket arm", h("select", { name: "arm" }, [["right", "Right"], ["left", "Left"]].map(([k, v]) => h("option", { value: k, selected: k === s.arm }, v))))),
+      h("label", {}, "Racket arm", h("select", { name: "arm" }, [...(model.about ? [["auto", "Find it"]] : []), ["right", "Right"], ["left", "Left"]].map(([k, v]) => h("option", { value: k, selected: k === s.arm }, v))))),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "mirrored", checked: s.mirrored }), h("span", {}, "The video is mirrored, as selfie videos often are")),
   ];
 }
@@ -78,7 +80,7 @@ export async function newSwingView() {
   const [all, sessions, model] = await Promise.all([api("GET", "/swings"), api("GET", "/sessions"), api("GET", "/model")]);
   const known = [...new Set([...all.map(s => s.player), ...sessions.flatMap(s => s.players.map(p => p.name))])].sort();
   const now = new Date(), pad = v => String(v).padStart(2, "0"), last = all[0];
-  const start = { player: last?.player ?? "", arm: last?.arm ?? "right", mirrored: last?.mirrored ?? false, stroke: model.about ? "auto" : "forehand",
+  const start = { player: last?.player ?? "", arm: model.about ? last?.arm ?? "auto" : last?.arm_found ?? "right", mirrored: last?.mirrored ?? false, stroke: model.about ? "auto" : "forehand",
     date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` };
   const bar = h("progress", { max: 1, value: 0, "aria-label": "Import progress" }), wait = h("div", { hidden: true }, h("p", {}, "Importing the video..."), bar);
   const go = h("button", { class: "main" }, "Import and analyse");
@@ -184,10 +186,20 @@ export async function swingView(s, reload) {
     if (changed.status !== "ready") await api("POST", path + "/analysis");
     reload();
   }) }, swingFields(s, model), h("div", {}, h("button", {}, "Save changes")));
-  const found = Object.keys(A.values).length > 0, labels = Object.fromEntries(model.measurements.map(m => [m.key, m.label]));
+  const found = Object.keys(A.values).length > 0, measured = model.kinds[A.kind ?? A.stroke] ?? [], labels = Object.fromEntries(measured.map(m => [m.key, m.label]));
+  const side = { right: "right", left: "left" }[s.arm_found];
+  const setArm = arm => act(async () => {
+    await api("PATCH", path, { arm });
+    await api("POST", path + "/analysis");
+    reload();
+  });
+  const askArm = s.arm === "auto" && side && !s.arm_sure ? h("div", { class: "panel" }, h("h2", {}, "Which arm holds the racket?"),
+    h("p", {}, `It looks like the ${side} arm, drawn in yellow, but one swing isn't always enough to tell. The measurements are only right if the arm is.`),
+    h("div", { class: "row" }, h("button", { onclick: setArm("right") }, "Right arm"), h("button", { onclick: setArm("left") }, "Left arm"))) : null;
+  const again = h("button", { onclick: act(async () => { await api("POST", path + "/analysis"); reload(); }) }, "Analyse again");
   const verdict = (m, v) => m.low === null || v === undefined ? "Unknown" : v < m.low ? "Below" : v > m.high ? "Above" : "Inside";
 
-  const advice = !found ? h("p", {}, "Only forehands get key moments and measurements so far. If this is a forehand, choose it below.")
+  const advice = !found ? h("p", {}, "This swing was analysed by an older version. Analyse it again to get key moments and measurements.")
     : !model.about ? modelNote(model)
     : s.tips.length ? h("div", { class: "side" }, h("h2", {}, "What to work on"), h("ul", { class: "tips" }, s.tips.map(t => h("li", {}, h("b", {}, labels[t.key]), h("br"), t.tip))),
         h("p", { class: "small soft" }, "The wording of these tips is a draft that no coach has checked, and one swing can be a poor example. Look for what comes back in several swings."))
@@ -201,13 +213,13 @@ export async function swingView(s, reload) {
         h("a", { class: "button", href: `#/progress/${encodeURIComponent(s.player)}` }, "Progress"))),
       h("div", { class: "review" },
         h("div", { class: "side" }, film.el, ui.el, h("div", { class: "panel" }, h("h2", {}, "Racket-hand speed"), h("p", { class: "small soft" }, "In torso lengths per second. Click to go to that moment."), chart.el)),
-        h("div", { class: "side" }, advice,
+        h("div", { class: "side" }, askArm, advice, found ? null : h("div", {}, again),
           h("details", { open: !found }, h("summary", {}, "Player, stroke and racket arm"), h("p", { class: "small soft" }, "The racket arm is drawn in yellow. If it's the wrong arm, change it here."), form)),
         h("div", { class: "numbers" },
           A.moments.length ? h("div", { class: "moments" }, A.moments.map((m, i) => h("button", { onclick: () => ui.go(m.seconds) }, h("img", { src: `/api${path}/moments/${i}`, alt: "" }), m.name))) : null,
           found ? h("div", { class: "scroll" }, h("table", { class: "stats" },
             h("thead", {}, h("tr", {}, ["Measurement", "This swing", ...(model.about ? ["Expert range", "Result", "Used for tips"] : [])].map(t => h("th", { scope: "col" }, t)))),
-            h("tbody", {}, model.measurements.map(m => h("tr", {}, h("th", { scope: "row" }, m.label), h("td", { class: "num" }, withUnit(m, A.values[m.key])),
+            h("tbody", {}, measured.map(m => h("tr", {}, h("th", { scope: "row" }, m.label), h("td", { class: "num" }, withUnit(m, A.values[m.key])),
               model.about ? [h("td", { class: "num" }, range(m)), h("td", {}, verdict(m, A.values[m.key])), h("td", {}, m.used_for_tips ? "Yes" : "No")] : null))))) : null,
           model.about && s.stroke === "auto" ? h("p", { class: "small soft" }, `The stroke was recognized by “${model.about.name}”, which was right for ${Math.round(model.about.accuracy * 100)}% of ${model.about.clips} practice swings by ${model.about.players} players it hadn't seen.`) : null))),
     ready: ui.start, leave: ui.stop,
@@ -223,23 +235,26 @@ export async function compareView(a, b) {
   const first = Math.max(...peaks.map(p => -p)), last = Math.min(...films.map((f, i) => f.last - peaks[i]));
   const seek = t => films.forEach((f, i) => { f.video.currentTime = Math.max(0, t + peaks[i]); });
   const names = items.map((s, i) => `${"AB"[i]}: ${swingTitle(s)}`);
-  const chart = lineChart({ label: "Racket-hand speed of both swings", unit: "torso lengths/s", onSeek: t => ui.go(t), marks: [{ x: 0, label: "Peak speed" }],
+  const chart = lineChart({ label: "Racket-hand speed of both swings", unit: "torso lengths/s", onSeek: t => ui.go(t), marks: [{ x: 0, label: R.every(r => r.stroke === "serve") ? "Contact" : R.some(r => r.stroke === "serve") ? "Peak speed or contact" : "Peak speed" }],
     series: R.map((r, i) => ({ name: "AB"[i], color: COLORS[i], points: r.speed.map((v, k) => [k / r.fps - peaks[i], v]).filter(p => p[0] >= first && p[0] <= last) })) });
   const ui = controls({ films, at: () => films[0].video.currentTime - peaks[0], seek, first, last, shift: peaks, onTime: chart.cursor });
   const key = i => h("span", { class: "key", style: `background:${COLORS[i]}` });
-  const both = R.every(r => Object.keys(r.values).length);
+  const both = R.every(r => Object.keys(r.values).length) && R[0].stroke === R[1].stroke;
+  // One- and two-handed backhands have the same measurements, but not the same expert ranges.
+  const kinds = R.map(r => r.kind ?? r.stroke), measured = model.kinds[kinds[0] === kinds[1] ? kinds[0] : R[0].stroke] ?? [];
+  const ranges = measured.some(m => m.low !== null);
   return {
     el: h("div", { class: "side" }, h("h1", {}, "Compare swings"),
       h("div", { class: "two" }, films.map((f, i) => h("div", { class: "side" }, h("h2", {}, key(i), h("a", { href: `#/swing/${items[i].id}` }, names[i])), h("p", { class: "small soft" }, added(items[i])), f.el))),
       ui.el,
-      h("div", { class: "panel" }, h("h2", {}, "Racket-hand speed"), h("p", { class: "small soft" }, "In torso lengths per second. Both swings are lined up at their peak."),
+      h("div", { class: "panel" }, h("h2", {}, "Racket-hand speed"), h("p", { class: "small soft" }, "In torso lengths per second. Both swings are lined up at their peak, or at contact for serves."),
         h("p", { class: "small row" }, [0, 1].map(i => h("span", {}, key(i), "AB"[i]))), chart.el),
       both ? h("div", { class: "scroll" }, h("table", { class: "stats" },
-        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Measurement"), [0, 1].map(i => h("th", { scope: "col" }, key(i), "AB"[i])), h("th", { scope: "col" }, "B minus A"), model.about ? h("th", { scope: "col" }, "Expert range") : null)),
-        h("tbody", {}, model.measurements.map(m => {
+        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Measurement"), [0, 1].map(i => h("th", { scope: "col" }, key(i), "AB"[i])), h("th", { scope: "col" }, "B minus A"), ranges ? h("th", { scope: "col" }, "Expert range") : null)),
+        h("tbody", {}, measured.map(m => {
           const [x, y] = R.map(r => r.values[m.key]), d = y - x;
-          return h("tr", {}, h("th", { scope: "row" }, `${m.label} (${m.unit})`), h("td", { class: "num" }, number(m, x)), h("td", { class: "num" }, number(m, y)), h("td", { class: "num" }, Number.isFinite(d) ? (d > 0 ? "+" : "") + number(m, d) : "Unknown"), model.about ? h("td", { class: "num" }, range(m)) : null);
-        })))) : h("p", {}, "Measurements can only be compared between two forehands."),
+          return h("tr", {}, h("th", { scope: "row" }, `${m.label} (${m.unit})`), h("td", { class: "num" }, number(m, x)), h("td", { class: "num" }, number(m, y)), h("td", { class: "num" }, Number.isFinite(d) ? (d > 0 ? "+" : "") + number(m, d) : "Unknown"), ranges ? h("td", { class: "num" }, range(m)) : null);
+        })))) : h("p", {}, "Measurements can only be compared between two swings of the same stroke."),
       both ? h("p", { class: "small soft" }, "Two swings by the same player are never identical, so small differences mean little.") : null),
     ready: () => {
       // A video can only be moved once it has loaded.
@@ -252,14 +267,22 @@ export async function compareView(a, b) {
 
 export async function progressPage(wanted) {
   const [all, model] = await Promise.all([api("GET", "/swings"), api("GET", "/model")]);
-  const forehands = all.filter(s => Object.keys(s.values).length), players = [...new Set(forehands.map(s => s.player))].sort();
+  const measured = all.filter(s => Object.keys(s.values).length), players = [...new Set(measured.map(s => s.player))].sort();
   if (!players.length) {
-    return { el: h("div", { class: "empty" }, h("h1", {}, "No progress to show yet"), h("p", {}, "Import forehands from different days, and this page shows how each measurement changes."), h("a", { class: "button main", href: "#/swings/new" }, "New swing")) };
+    return { el: h("div", { class: "empty" }, h("h1", {}, "No progress to show yet"), h("p", {}, "Import swings from different days, and this page shows how each measurement changes."), h("a", { class: "button main", href: "#/swings/new" }, "New swing")) };
   }
   const holder = h("div", { class: "side" });
-  function show(who) {
-    const mine = forehands.filter(s => s.player === who).sort((a, b) => a.date.localeCompare(b.date)), days = [...new Set(mine.map(s => s.date))];
-    const order = [...model.measurements].sort((a, b) => b.used_for_tips - a.used_for_tips);
+  const strokes = h("div", {}), kindOf = s => s.kind ?? s.found;
+  function pick(who) {
+    // Different strokes can't share a chart. Start with the one that has the most swings.
+    const own = measured.filter(s => s.player === who), count = k => own.filter(s => kindOf(s) === k).length;
+    const kinds = Object.keys(model.kinds).filter(count), most = kinds.reduce((a, b) => count(b) > count(a) ? b : a);
+    strokes.replaceChildren(...(kinds.length > 1 ? [h("label", {}, "Stroke", h("select", { onchange: e => show(who, e.target.value) }, kinds.map(k => h("option", { value: k, selected: k === most }, kindName(k)))))] : []));
+    show(who, most);
+  }
+  function show(who, kind) {
+    const mine = measured.filter(s => s.player === who && kindOf(s) === kind).sort((a, b) => a.date.localeCompare(b.date)), days = [...new Set(mine.map(s => s.date))];
+    const order = [...model.kinds[kind]].sort((a, b) => b.used_for_tips - a.used_for_tips);
     const card = m => {
       const points = mine.filter(s => s.values[m.key] !== undefined).map(s => ({ id: s.id, date: s.date, value: s.values[m.key] }));
       if (!points.length) return null;
@@ -268,7 +291,7 @@ export async function progressPage(wanted) {
         historyChart({ ...m, label: `${m.label} over time`, points, open: id => { location.hash = `#/swing/${id}`; } }));
     };
     holder.replaceChildren(
-      h("p", {}, `${mine.length} ${mine.length === 1 ? "forehand" : "forehands"} on ${days.length} ${days.length === 1 ? "day" : "days"}. Each dot is one swing${days.length > 1 ? ", and the line follows the middle value of each day" : ""}.${model.about ? " The shaded area is where most expert swings are." : ""}`),
+      h("p", {}, `${mine.length} ${kindName(kind).toLowerCase()}${mine.length === 1 ? "" : "s"} on ${days.length} ${days.length === 1 ? "day" : "days"}. Each dot is one swing${days.length > 1 ? ", and the line follows the middle value of each day" : ""}.${model.about ? " The shaded area is where most expert swings are." : ""}`),
       mine.length < 6 || days.length < 2 ? h("p", { class: "soft" }, "One swing varies a lot from the next. Import a few swings from each day before you read anything into a change.") : null,
       h("div", { class: "cards" }, order.map(card)),
       h("details", {}, h("summary", {}, "Show as a table"), h("div", { class: "scroll" }, h("table", { class: "stats" },
@@ -276,7 +299,7 @@ export async function progressPage(wanted) {
         h("tbody", {}, order.map(m => h("tr", {}, h("th", { scope: "row" }, `${m.label} (${m.unit})`), mine.map(s => h("td", { class: "num" }, number(m, s.values[m.key]))))))))));
   }
   const who = players.includes(wanted) ? wanted : players[0];
-  show(who);
+  pick(who);
   return { el: h("div", { class: "side" }, h("div", { class: "top" }, h("h1", {}, players.length > 1 ? "Progress" : `Progress, ${who}`), h("a", { class: "button main", href: "#/swings/new" }, "New swing")),
-    modelNote(model), players.length > 1 ? choice("Player", players.map(p => [p, p]), who, show) : null, holder) };
+    modelNote(model), players.length > 1 ? choice("Player", players.map(p => [p, p]), who, pick) : null, strokes, holder) };
 }

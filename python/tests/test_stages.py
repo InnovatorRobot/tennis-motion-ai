@@ -10,7 +10,7 @@ from tennis_motion.kinematics import MIRROR
 from tennis_motion.metrics import METRICS, compute_metrics
 from tennis_motion.preprocess import to_swing
 from tennis_motion.schema import Detections, PoseSequence, SwingError
-from tennis_motion.segmentation import SweepSegmenter
+from tennis_motion.segmentation import BackhandSweep, ServeSegmenter, SweepSegmenter
 from tennis_motion.tracking import LargestIouTracker
 
 
@@ -50,10 +50,20 @@ def test_metrics_do_not_depend_on_player_size():
 
 
 def test_every_metric_is_finite_and_has_tips():
-    s = to_swing(sequence(), PreprocessConfig(), "right")
-    values = compute_metrics(s, SweepSegmenter().segment(s))
-    assert np.isfinite(list(values.values())).all()
-    assert set(tips()) == set(METRICS)
+    seen = set()
+    for stroke, segmenter in {
+        "forehand": SweepSegmenter(),
+        "backhand": BackhandSweep(),
+        "serve": ServeSegmenter(),
+    }.items():
+        seq = PoseSequence(make_keypoints(stroke), 30.0, SIZE)
+        s = to_swing(seq, PreprocessConfig(), "right")
+        ph = segmenter.segment(s)
+        assert ph.start < ph.back_end < ph.peak < ph.end
+        values = compute_metrics(s, ph, stroke)
+        assert np.isfinite(list(values.values())).all()
+        seen |= set(values)
+    assert seen == set(tips()) == set(METRICS)
 
 
 def test_short_gaps_are_filled():

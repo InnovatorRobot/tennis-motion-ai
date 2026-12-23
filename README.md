@@ -1,7 +1,7 @@
 # Tennis Motion AI
 
-Analyze tennis swings from video. The system tracks the player, names the stroke, splits a forehand
-into phases, and compares it with expert players.
+Analyze tennis swings from video. The system tracks the player, names the stroke, splits it into
+phases, and compares it with expert players.
 
 It's built for experiments: every stage can be swapped from a config file, and every run is saved so
 that you can compare it with the baseline.
@@ -133,6 +133,8 @@ drops to 78.5%, so the app asks for it.
 | `data/`, `runs/`, `artifacts/` | Local only, never committed |
 
 ## Licences
+
+[docs/licences.md](docs/licences.md) lists the terms of every model and dataset, and the choices that are open.
 
 - This project has no licence yet, so nobody else may reuse the code.
 - **YOLO11** weights (Ultralytics) are AGPL-3.0, or need a paid licence for closed-source products.

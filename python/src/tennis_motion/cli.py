@@ -22,6 +22,7 @@ Set = Annotated[list[str] | None, typer.Option("--set", "-s", help="e.g. classif
 
 
 class Arm(StrEnum):
+    auto = "auto"
     right = "right"
     left = "left"
 
@@ -54,6 +55,12 @@ def run(config: Config = None, set_: Set = None, name: str | None = None) -> Non
     s = ex.read_run(folder)[0]["scores"]
     low, high = s["accuracy_ci95"]
     print(f"{folder.name}: accuracy {s['accuracy']:.1%} (95% interval {low:.1%} to {high:.1%})")
+    by_swings = ", ".join(f"{v:.1%} from {n}" for n, v in s["hand_by_swings"].items())
+    print(f"Racket hand found, by number of swings: {by_swings}")
+    if "backhand_hands_accuracy" in s:
+        print(f"One- or two-handed backhand: {s['backhand_hands_accuracy']:.1%}")
+    for kind, auc in s["skill_auc"].items():
+        print(f"Measurements tell experts from beginners: {kind} {auc:.2f} (0.5 is chance)")
 
 
 @app.command()
@@ -90,17 +97,24 @@ def promote(run_name: str = typer.Argument("latest")) -> None:
 @app.command()
 def analyze(
     video: Path,
-    arm: Arm = Arm.right,
+    arm: Arm = Arm.auto,
     mirrored: Annotated[bool, typer.Option(help="For selfie video and THETIS clips")] = False,
     out: Annotated[Path | None, typer.Option("--out", "-o", help="Write an overlay mp4")] = None,
 ) -> None:
     """Analyse one swing video."""
     from .analyzer import SwingAnalyzer
+    from .hands import SURE
     from .video import write_overlay
 
-    hand = ("left" if arm == "right" else "right") if mirrored else arm.value
+    other = {"left": "right", "right": "left", "auto": "auto"}
+    hand = other[arm.value] if mirrored else arm.value
     a = SwingAnalyzer.from_bundle().video(video, hand)
-    print(f"Stroke: {a.stroke}")
+    print(f"Stroke: {a.kind}")
+    if arm == Arm.auto:
+        used = other[a.swing.hand] if mirrored else a.swing.hand
+        sure = a.evidence is not None and abs(a.evidence) >= SURE
+        doubt = "" if sure else ". This is uncertain, so check it and use --arm if it is wrong"
+        print(f"Racket arm: {used}, found automatically{doubt}")
     for f in a.findings:
         print(f"  {f.label:36} {f.value:7.2f} {f.unit:8} experts {f.low:.2f} to {f.high:.2f}")
     for f in a.findings:

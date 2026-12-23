@@ -50,7 +50,13 @@ class ExperimentConfig(Strict):
     pose: ComponentSpec
     tracker: ComponentSpec
     preprocess: PreprocessConfig = Field(default_factory=PreprocessConfig)
-    segmenter: ComponentSpec
+    segmenter: ComponentSpec  # for forehands
+    segmenters: dict[str, ComponentSpec] = Field(  # for the other strokes
+        default_factory=lambda: {
+            "backhand": ComponentSpec(name="sweep_backhand"),
+            "serve": ComponentSpec(name="serve"),
+        }
+    )
     classifier: ComponentSpec
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)

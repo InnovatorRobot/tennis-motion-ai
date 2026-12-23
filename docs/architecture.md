@@ -70,6 +70,43 @@ part of such a video.
 
 More about [the ball](ball.md) and [shots and bounces](shots.md).
 
+## Strokes
+
+| Stroke | Segmenter | The four moments | Tells experts apart (0.5 is chance) |
+|---|---|---|---|
+| Forehand | `sweep` | Start, end of backswing, peak speed, finish | 0.73 |
+| One-handed backhand | `sweep_backhand` | The same | 0.86 |
+| Two-handed backhand | `sweep_backhand` | The same | 0.86 |
+| Serve | `serve` | Start of toss, trophy position, contact, finish | 0.71 |
+
+The last column says how well all measurements together tell the 24 experts from the 31 beginners, each
+player judged by a model that hasn't seen them. It is the area under the ROC curve.
+
+- **Each kind has its own reference.** One- and two-handed backhands share segmenter and measurements, but not
+  expert ranges. A small model tells them apart, right for 97.3% of backhands by players it hadn't seen.
+- **Contact in a serve** is where the racket hand is highest. The ball isn't used, so it can be a few
+  pictures off. The phases were only checked by eye, on 10 random clips of each kind. In a swing where the
+  player hardly lifts the tossing arm, the trophy position means little.
+- **`segmenters` in the config** adds strokes to `segmenter`, which stays the one for forehands. Bundles
+  from before this still load. They have no expert ranges for backhands and serves.
+
+## The racket hand
+
+`hands.py` compares each swing with its mirror image and learns which of the two looks like tennis. One swing
+can mislead it, so the evidence of a player's swings is added up. Tested on players it hadn't seen:
+
+| Swings | 1 | 2 | 3 | 5 | 8 |
+|---|---|---|---|---|---|
+| Right hand found | 93.3% | 97.2% | 98.6% | 99.4% | 99.9% |
+| 95% interval, from resampling the 55 players | 89 to 95% | 95 to 98% | 97 to 99% | 98 to 100% | 99 to 100% |
+
+- **The app asks when it isn't sure.** That happens for 26% of single swings, and the answer is right for
+  98.6% of the others. With three swings it asks in 4%. The user can always choose the arm, and a choice counts
+  for the player's later swings.
+- **THETIS doesn't say who is left-handed.** The "right" hand is the one that most clips of a player agree on, so
+  these numbers can be a little too good.
+- **A mirrored video looks like the other hand.** Nothing in a skeleton shows that, so the user has to say it.
+
 ## Decisions
 
 **One canonical swing.** After preprocessing, every swing is right-handed, in torso lengths, at 30 FPS.
@@ -100,8 +137,8 @@ the same 55 players that set the reference, so treat the selection as provisiona
 
 ## Room to grow
 
-- **Backhand and serve analysis:** needs a segmenter per stroke, and metrics marked by stroke. For now
-  all metrics are for forehands.
+- **More strokes:** volleys, slices and smashes need a segmenter, metrics marked with the stroke, and
+  training clips. THETIS has them, but the classifier only learns forehand, backhand and serve.
 - **3D and several cameras:** `Swing.joints` is `(T, 17, 2)`. Going to 3D means a new type for a
   synchronized, calibrated clip and a triangulation stage before preprocessing. CalTennis (CC BY-NC
   4.0, so non-commercial only) comes with calibration and would be the dataset for it.

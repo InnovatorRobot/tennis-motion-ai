@@ -284,12 +284,15 @@ class Swings(Items):
     def summary(self, s: SwingItem) -> dict[str, Any]:
         """Includes the measurements, so that the progress page needs only the list."""
         out, a = super().summary(s), s.analysis()
-        found = {"found": a["stroke"], "values": a["values"]} if a else {}
-        return {**out, "found": None, "values": {}, **found}
+        found = {"found": None, "kind": None, "values": {}, "arm_found": None, "arm_sure": True}
+        if a:
+            found.update(found=a["stroke"], kind=a["stroke"])
+            found.update({k: a[k] for k in found if k in a})
+        return {**out, **found}
 
     def details_of(self, s: SwingItem) -> dict[str, Any]:
         out = super().details_of(s)
-        return {**out, "tips": tips(out["values"])}
+        return {**out, "tips": tips(out["values"], out["kind"])}
 
     def check_video(self, path: Path) -> None:
         super().check_video(path)
@@ -304,7 +307,7 @@ class Swings(Items):
         s = self.item(request, change=True)
         before = s.info
         response = await super().edit(request)
-        if (before.hand, before.stroke) == (s.info.hand, s.info.stroke):
+        if before.settings == s.info.settings:
             return response
         s.clear_results()
         return JSONResponse(self.summary(s))

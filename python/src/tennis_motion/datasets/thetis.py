@@ -57,6 +57,7 @@ class Thetis(Dataset):
                     player=f"p{number}",
                     expert=number >= FIRST_EXPERT,
                     group=folder,
+                    hands={"backhand": 1, "backhand2hands": 2}.get(folder),
                 )
             )
         if not out:
