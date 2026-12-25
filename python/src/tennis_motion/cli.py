@@ -197,6 +197,7 @@ def court(
     """Follow both players of a singles match and the ball, and map where the players move."""
     import numpy as np
 
+    from .accuracy import table
     from .config import court_file, load_court_config
     from .court import Calibration
     from .match import analyze_match
@@ -226,6 +227,12 @@ def court(
         for p in m.kpis.players:
             known = p.landed.inside + p.landed.out
             print(f"  {p.player}: {p.shots} shots, {p.landed.inside} of {known} clear ones in")
+        if m.accuracy:
+            print(f"Compared with what you checked (rallies: {len(m.checked)}):")
+            for row in table(m.accuracy):
+                low, high = row["range"]
+                count = f"{row['right']} of {row['of']}"
+                print(f"  {row['name']}: {count} ({low:.0%} to {high:.0%} likely)")
     for f in m.files:
         print(f"Wrote {f}")
 

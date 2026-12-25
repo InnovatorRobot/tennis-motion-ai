@@ -21,6 +21,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from .accuracy import Checked, Counts, checked_rallies, compare
 from .ball import BALL_DETECTORS, Distinct, find_path, near_play
 from .config import ComponentSpec, CourtConfig, DetectionConfig
 from .corrections import Steps as Fixes
@@ -57,6 +58,8 @@ class Match:
     bounces: list[Bounce] = field(default_factory=list)
     kpis: Kpis | None = None  # None when the ball was left out
     moved: dict[str, float] | None = None  # when the camera first moved, and what it does
+    checked: list[Checked] = field(default_factory=list)  # rallies that the user put right
+    accuracy: Counts | None = None  # in these rallies
 
 
 def zoom_areas(c: Calibration, cfg: DetectionConfig) -> list[Box]:
@@ -508,7 +511,7 @@ def analyze_match(
     tracks = swap_ends(by_end, fps, change_ends or [])
     paths = to_paths(tracks, c, fps, cfg.positions)
     stats = summarize(paths, cfg.movement, c.court)
-    shots, bounces, kpis = [], [], None
+    found = Found([], [], None)
 
     out = {k: video.with_suffix(f".court.{k}") for k in ("csv", "stats.json", "heatmap.png", "mp4")}
     camera = viewpoint(c)
@@ -522,7 +525,7 @@ def analyze_match(
         step("Finding hits and bounces")
         part = _part(progress, JOINTS, 1)
         events = _events(ball, by_end, fps, c, cfg, saved.events, part)
-        shots, bounces, kpis = _shots(
+        found = _shots(
             video, cfg, c, events, ball, by_end, paths, hands, change_ends or [], load_fixes(video)
         )
         out |= {k: video.with_suffix(f".court.{k}") for k in SHOT_FILES}
@@ -530,7 +533,34 @@ def analyze_match(
         write_map_video(video, tracks, paths, out["mp4"], every, ball, court=c.court)
     else:
         del out["mp4"]
-    return Match(paths, stats, ball, camera, list(out.values()), shots, bounces, kpis, moved)
+    return Match(
+        paths,
+        stats,
+        ball,
+        camera,
+        list(out.values()),
+        found.shots,
+        found.bounces,
+        found.kpis,
+        moved,
+        found.checked,
+        found.accuracy,
+    )
+
+
+@dataclass(frozen=True)
+class Found:
+    """What the ball tells, with the corrections by the user."""
+
+    shots: list[Shot]
+    bounces: list[Bounce]
+    kpis: Kpis | None
+    checked: list[Checked] = field(default_factory=list)
+    accuracy: Counts | None = None
+
+
+def accuracy_file(video: Path) -> Path:
+    return video.with_suffix(".court.accuracy.json")
 
 
 SHOT_FILES = ("kpis.json", "shots.csv", "bounces.csv")
@@ -546,17 +576,27 @@ def _shots(
     paths: CourtPaths,
     hands: tuple[str, str],
     change_ends: list[float],
-    fixes: Fixes,
-) -> tuple[list[Shot], list[Bounce], Kpis]:
+    steps: Fixes,
+) -> Found:
     """Names and counts the shots, and writes them beside the video."""
-    events = apply_fixes(events, chain.from_iterable(fixes), ball, c.size, change_ends)
-    shots, bounces = find_shots(events, by_end, paths, c, cfg.rallies, hands, change_ends)
+
+    def named(events: list[BallEvent]) -> tuple[list[Shot], list[Bounce]]:
+        return find_shots(events, by_end, paths, c, cfg.rallies, hands, change_ends)
+
+    fixes = list(chain.from_iterable(steps))
+    shots, bounces = named(apply_fixes(events, fixes, ball, c.size, change_ends))
+    checked, accuracy = checked_rallies(fixes), None
+    accuracy_file(video).unlink(missing_ok=True)
+    if checked:
+        accuracy = compare((shots, bounces), named(events), checked)
+        counts = {"rallies": len(checked), "counts": accuracy}
+        accuracy_file(video).write_text(json.dumps(counts, indent=2) + "\n")
     kpis = measure(shots, bounces, paths, cfg.kpis)
     files = {k: video.with_suffix(f".court.{k}") for k in SHOT_FILES}
     files["kpis.json"].write_text(json.dumps(asdict(kpis), indent=2) + "\n")
     write_rows(shots, Shot, files["shots.csv"])
     write_rows(bounces, Bounce, files["bounces.csv"])
-    return shots, bounces, kpis
+    return Found(shots, bounces, kpis, checked, accuracy)
 
 
 def correct_shots(
@@ -565,7 +605,7 @@ def correct_shots(
     fixes: Fixes,
     change_ends: list[float] | None = None,
     hands: tuple[str, str] = ("right", "right"),
-) -> tuple[list[Shot], list[Bounce], Kpis]:
+) -> Found:
     """Shots, bounces and numbers with these corrections, from what an analysis has saved."""
     if not cfg.ball or not is_quick(video, cfg):
         raise ValueError(

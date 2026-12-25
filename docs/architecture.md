@@ -60,6 +60,7 @@ or `configs/badminton.yaml` for badminton, which has no ball steps.
 | Find the ball | `BallDetector`, then `ball.find_path` | `BallPath` in pixels, for every frame |
 | Hits, bounces, shots | `rally.py` | `Shot` and `Bounce`, with place and rally |
 | What the user corrected | `corrections.py` | Hits and bounces, before they become shots |
+| How accurate is it | `accuracy.py` | What was found, compared with rallies that the user checked |
 | Did the camera move | `steady.py` | When, and what it does to positions |
 | Pictures | `court_map.py` | Map video and heatmaps |
 

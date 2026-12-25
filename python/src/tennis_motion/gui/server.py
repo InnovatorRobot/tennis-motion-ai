@@ -29,7 +29,7 @@ from ..video import frame_at, spread_frames
 from ..viewpoint import advice, viewpoint
 from .items import Store, video_facts, video_suffix
 from .jobs import Jobs
-from .sessions import Session, analyze_session, correct_session
+from .sessions import Session, all_accuracy, analyze_session, correct_session
 from .swings import MAX_SECONDS, SwingItem, analyze_swing, model, pose_key, tips, trained
 
 STATIC = Path(__file__).with_name("static")
@@ -42,6 +42,7 @@ DOWNLOADS = {
     "shots.csv": "video.court.shots.csv",
     "bounces.csv": "video.court.bounces.csv",
     "corrections.json": "video.court.fixes.json",
+    "accuracy.json": "video.court.accuracy.json",
 }
 
 
@@ -309,6 +310,9 @@ class Sessions(Items):
         s.set_calibration(c)
         return JSONResponse(describe_calibration(c))
 
+    def accuracy(self, request: Request) -> Response:
+        return JSONResponse(all_accuracy(self.store.all()))
+
     async def correct(self, request: Request) -> Response:
         """POST adds corrections as one step, and DELETE takes the last step back."""
         s, step = self.item(request, change=True), None
@@ -334,6 +338,7 @@ class Sessions(Items):
         return [
             *super().routes(),
             Route("/api/court", self.court),
+            Route("/api/accuracy", self.accuracy),
             Route(one + "/calibration", self.fit, methods=["POST"]),
             Route(one + "/calibration/found", self.find),
             Route(one + "/calibration/copy", self.copy_calibration, methods=["POST"]),

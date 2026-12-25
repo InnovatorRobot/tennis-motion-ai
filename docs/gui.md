@@ -42,6 +42,7 @@ A strip then shows the whole video, and a click on it goes there. Marks are left
 
 "Correct shots" puts the list of rallies beside the video, to change, remove or add shots and landings. See
 [shots.md](shots.md#corrections-by-hand).
+"This rally is right", below the shots of a rally, marks it as checked. The app then shows how accurate the program is.
 
 Open a rally in the list, and click a time to see that shot. "Export" has all the files. The app warns when the camera moved.
 

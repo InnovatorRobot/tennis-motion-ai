@@ -101,6 +101,7 @@ itself, and writes everything below except the ball, shots, bounces and `kpis.js
 | `match.court.shots.csv` | Every shot: time, player, stroke and position |
 | `match.court.bounces.csv` | Every bounce: place in metres and in the picture, possible error, and in, out or unclear |
 | `match.court.fixes.json` | Your corrections from the app, if there are any. Every new analysis uses them |
+| `match.court.accuracy.json` | How often the program was right, in the rallies that you checked |
 
 `tmotion calibrate <video> --find` finds the court lines by itself. To do it by hand, mark at least 4 court points, and preferably 8 or more, so that the calibration can measure its own
 error and correct a curved lens. Calibrate again if the camera moves or zooms.

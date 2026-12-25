@@ -1,4 +1,4 @@
-import { act, api, choice, clock, COLORS, drawCourt, h, notice, sharp } from "./util.js";
+import { accuracyTable, act, api, choice, clock, COLORS, drawCourt, h, notice, sharp } from "./util.js";
 
 let resume = null; // where the video was before a change of ends
 const TRAIL = 2, BALL_TRAIL = .5; // seconds
@@ -354,16 +354,25 @@ export async function dashboardView(session, { reload, recalibrate }) {
         h("td", {}, word(s.stroke)),
         h("td", {}, landed[i] ? CALLS[landed[i].call] : "Not seen"),
         h("td", {}, h("button", { class: "link fix", "aria-label": `Correct the shot at ${clock(s.seconds)}`, onclick: () => editor(s, i, row) }, "Correct"),
-          (s.corrected || landed[i]?.corrected) && h("span", { class: "small soft mark" }, "Corrected")));
+          (s.corrected || landed[i]?.corrected) && !checkedAt(s.seconds) && h("span", { class: "small soft mark" }, "Corrected")));
       return row;
+    };
+    const checkedAt = t => R.checked?.some(c => c.start <= t && t <= c.end);
+    const mark = r => {
+      const right = r.shots.every(([s]) => checkedAt(s.seconds));
+      const say = remove => act(() => correct([{ kind: "rally", seconds: r.start, until: r.end, remove }]));
+      return h("div", { class: "row fix check" }, right
+        ? [h("span", { class: "small soft" }, "You checked this rally."), h("button", { onclick: say(true) }, "Not checked")]
+        : [h("button", { onclick: say(false) }, "This rally is right"), h("span", { class: "small soft" }, "Press this when every shot and landing is right and none is missing.")]);
     };
     /** The rows are made when someone opens the rally, because a long match has thousands of shots. */
     const rallyPart = r => {
       const fill = () => box.childElementCount > 1 || box.append(h("table", { class: "stats shots" },
         h("thead", {}, h("tr", {}, ["Time", "Player", "Stroke", "Landed"].map(t => h("th", { scope: "col" }, t)), h("td"))),
-        h("tbody", {}, r.shots.map(([s, i]) => shotRow(s, i)))));
+        h("tbody", {}, r.shots.map(([s, i]) => shotRow(s, i)))), mark(r));
       const box = h("details", { "data-middle": (r.start + r.end) / 2, ontoggle: () => box.open && fill() }, h("summary", {}, `Rally ${r.number}: ${r.shots.length} ${r.shots.length === 1 ? "shot" : "shots"}`,
-        h("span", { class: "small soft num" }, ` from ${clock(r.start)} to ${clock(r.end)}`)));
+        h("span", { class: "small soft num" }, ` from ${clock(r.start)} to ${clock(r.end)}`),
+        r.shots.every(([s]) => checkedAt(s.seconds)) && h("span", { class: "small soft" }, ", checked")));
       if (rallies.length === 1 || opened.some(t => t >= r.start - .01 && t <= r.end + .01)) { fill(); box.open = true; }
       return box;
     };
@@ -371,15 +380,17 @@ export async function dashboardView(session, { reload, recalibrate }) {
       h("h2", {}, "Rallies"),
       h("div", { class: "scroll tall rallies", tabIndex: 0, role: "region", "aria-label": "Rallies" }, rallies.map(rallyPart)),
       h("p", { class: "small soft" }, "Shots, strokes and landings are found automatically, so some can be missing or wrong. ",
-        "Press “Correct shots” below the video to put them right.")) : null;
+        "Press “Correct shots” below the video to put them right."),
+      R.accuracy && accuracyTable(R.accuracy, `${R.checked.length} ${R.checked.length === 1 ? "rally" : "rallies"} of this match`)) : null;
     return { summary, stats, shotList };
   }
   const file = (n, text) => h("a", { href: `/api${path}/files/${n}`, download: "", onclick: () => { menu.open = false; } }, text);
   const fixesFile = file("corrections.json", "Your corrections (JSON)");
+  const accuracyFile = file("accuracy.json", "Accuracy in checked rallies (JSON)");
   const menu = h("details", { class: "menu" }, h("summary", { class: "button" }, "Export"), h("div", {},
     file("positions.csv", "Positions (table)"), R.ball && file("ball.csv", "Ball (table)"), R.ball && file("shots.csv", "Shots (table)"),
     R.ball && file("bounces.csv", "Bounces (table)"), file("stats.json", "Movement (JSON)"), R.kpis && file("kpis.json", "Rallies and shots (JSON)"),
-    file("heatmap.png", "Heatmap (picture)"), fixesFile));
+    file("heatmap.png", "Heatmap (picture)"), fixesFile, accuracyFile));
 
   /** Corrections. The server answers with the new shots and numbers, so only those are drawn again. */
   const summaryBox = h("div"), statsBox = h("div"), listBox = h("div", { class: "shotlist" }), jumps = h("div", { class: "row" }, previous, following, which);
@@ -393,7 +404,7 @@ export async function dashboardView(session, { reload, recalibrate }) {
     const now = listBox.querySelector(".rallies");
     if (now) now.scrollTop = top;
     jumps.hidden = !rallies.length;
-    undo.disabled = fixesFile.hidden = !R.corrections;
+    undo.disabled = fixesFile.hidden = !R.corrections; accuracyFile.hidden = !R.accuracy;
     drawn = "";
     if (at !== undefined) update(true);
   }

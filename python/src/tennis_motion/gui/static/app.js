@@ -1,7 +1,7 @@
 import { calibrateView } from "./calibrate.js";
 import { dashboardView } from "./dashboard.js";
 import { compareView, newSwingView, progressPage, swingsView, swingTitle, swingView } from "./swings.js";
-import { act, api, h, notice, plainDate, upload } from "./util.js";
+import { accuracyTable, act, api, h, notice, plainDate, upload } from "./util.js";
 
 const root = document.getElementById("view");
 let leave = () => {}, turn = 0;
@@ -39,7 +39,10 @@ async function home() {
       STATUS[s.status][1] ? h("a", { class: "button", href: `#/session/${s.id}` }, STATUS[s.status][1]) : null,
       h("button", { class: "danger", disabled: s.status === "analysing", "aria-label": `Delete ${s.name}`, onclick: remove(s) }, "Delete")));
   if (all.length) {
-    return { el: h("div", {}, h("div", { class: "top" }, h("h1", {}, "Matches"), add), h("ul", { class: "sessions" }, all.map(item))) };
+    const A = await api("GET", "/accuracy");
+    const checked = `${A.rallies} ${A.rallies === 1 ? "rally" : "rallies"} of ${A.matches} ${A.matches === 1 ? "match" : "matches"}`;
+    return { el: h("div", {}, h("div", { class: "top" }, h("h1", {}, "Matches"), add), h("ul", { class: "sessions" }, all.map(item)),
+      A.table.length ? accuracyTable(A.table, checked) : null) };
   }
   return { el: h("div", { class: "empty" }, h("h1", {}, "See how both players move"),
     h("p", {}, "Import a video of a tennis or badminton singles match. You mark the court once, and the program follows both players and shows them on a map from above."),

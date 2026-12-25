@@ -103,3 +103,16 @@ export function upload(path, file, progress) {
     x.send(file);
   });
 }
+
+/** How often the program was right by itself. `where` says which rallies were compared. */
+export const accuracyTable = (rows, where) => {
+  const percent = v => Math.round(v * 100) + "%";
+  return h("div", { class: "accuracy" }, h("h2", {}, "How accurate the program is"),
+    h("p", { class: "small soft" }, `What the program found by itself, compared with what you checked: ${where}.`),
+    h("div", { class: "scroll" }, h("table", { class: "stats" },
+      h("thead", {}, h("tr", {}, h("td"), h("th", { scope: "col" }, "Right"), h("th", { scope: "col" }, "Likely range"))),
+      h("tbody", {}, rows.map(r => h("tr", {}, h("th", { scope: "row" }, r.name),
+        h("td", { class: "num" }, `${percent(r.right / r.of)} (${r.right} of ${r.of})`),
+        h("td", { class: "num" }, r.range.map(percent).join(" to "))))))),
+    h("p", { class: "small soft" }, "The range shows how far off the number can be with so few shots. Check more rallies to narrow it."));
+};

@@ -22,7 +22,7 @@ A bounce on the side of the player who hit the ball isn't counted as where the s
 ## Corrections by hand
 
 In the app, "Correct shots" changes the player, stroke or call of a shot, removes it, or adds a missing shot or landing.
-Rallies, numbers, map and exported files follow at once, in about 1.2 seconds for a match of one hour.
+Rallies, numbers, map and exported files follow at once, in less than two seconds for a match of one hour.
 
 `corrections.py` keeps them in `<video>.court.fixes.json`, apart from what was found. They are applied to the hits and
 bounces before shots and rallies are made from them, in the app and in `tmotion court`.
@@ -32,6 +32,21 @@ bounces before shots and rallies are made from them, in the app and in `tmotion 
 - **Undo** takes back the last step. The file keeps all of them in order.
 - **As labels:** `shots.csv` and `bounces.csv` say what was corrected, and `bounces.csv` has the place in the picture. A shot without a correction
   only means that nobody changed it, not that someone checked it.
+
+### Checked rallies
+
+"This rally is right" says that every shot and landing in a rally is right and none is missing. Its whole content is
+then saved as corrections, so it stays the truth when a better version of the program finds something else there.
+
+`accuracy.py` compares what the program found by itself with these rallies: shots and landings that were missed or made up, the player, the
+stroke, and in or out. The app shows it for each match, and for all matches together on the first page. `tmotion court`
+prints it, and it is saved in `<video>.court.accuracy.json`.
+
+- **Range:** 95% (Wilson), as if every shot were independent. Shots of the same match are alike, so the real range is wider.
+- **Which rallies:** check them in order or at random. Only checking the ones that look good makes the program look better.
+- **What it misses:** a rally that the program missed completely only counts after you add its shots. One that it made up doesn't
+  count at all once its shots are removed.
+- **New version:** the numbers of a match change when it is analysed again.
 
 ## Match numbers
 

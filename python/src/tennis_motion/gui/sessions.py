@@ -11,6 +11,7 @@ data/sessions/<id>/session.json         name, players, and when they changed end
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
@@ -19,12 +20,11 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..accuracy import table, total
 from ..config import CourtConfig, Sport, court_file, load_court_config
 from ..corrections import Fix, load_fixes, save_fixes
 from ..court import COURTS, Calibration, Court
-from ..kpis import Kpis
-from ..match import Match, analyze_match, correct_shots, is_quick
-from ..rally import Bounce, Shot
+from ..match import Found, Match, analyze_match, correct_shots, is_quick
 from ..schema import BallPath
 from ..viewpoint import FOOT_ERROR
 from .items import Item, write_json
@@ -85,6 +85,7 @@ class Session(Item):
             "shots.csv",
             "bounces.csv",
             "kpis.json",
+            "accuracy.json",
         ):
             (self.folder / f"video.court.{name}").unlink(missing_ok=True)
 
@@ -103,23 +104,61 @@ def correct_session(session: Session, step: list[Fix] | None) -> dict[str, Any]:
     if step is None and not steps:
         raise ValueError("There is nothing to undo.")
     length = session.video_facts()["seconds"]
-    if step and any(f.seconds > length for f in step):
+    if step and any(max(f.seconds, f.until or 0) > length for f in step):
         raise ValueError("This moment is after the end of the video.")
-    steps = steps[:-1] if step is None else [*steps, step]
+    old = json.loads(session.results.read_text(encoding="utf-8"))
+    if step is None:
+        steps = steps[:-1]
+    else:
+        size, pause = session.video_facts()["size"], cfg.rallies.pause
+        steps = [*steps, [x for f in step for x in with_content(f, old, size, pause)]]
     hands = tuple(p.hand for p in session.info.players)
     found = correct_shots(session.video, cfg, steps, session.info.change_ends, hands)
-    new = {**shots_json(*found), "corrections": len(steps)}
+    new = {**shots_json(found), "corrections": len(steps)}
     save_fixes(session.video, steps)
-    old = json.loads(session.results.read_text(encoding="utf-8"))
     write_json(session.results, {**old, **new})
     return new
 
 
-def shots_json(shots: list[Shot], bounces: list[Bounce], kpis: Kpis | None) -> dict[str, Any]:
+def with_content(fix: Fix, shown: dict[str, Any], size: list[int], pause: float) -> list[Fix]:
+    """A rally that the user calls right, with the shots and landings that the page shows in it."""
+    if fix.kind != "rally" or fix.remove:
+        return [fix]
+    # Other rallies are more than a pause away, so this reaches none of their shots.
+    start, end = max(0.0, fix.seconds - pause / 2), fix.until + pause / 2
+    out = [Fix(kind="rally", seconds=start, until=end)]
+    for s in shown["shots"]:
+        if start <= s["seconds"] <= end:
+            out.append(Fix(kind="hit", **{k: s[k] for k in ("seconds", "player", "stroke")}))
+    if len(out) == 1:
+        raise ValueError("There are no shots in this rally.")
+    for b in shown["bounces"]:
+        if start <= b["seconds"] <= end:
+            x, y = (
+                min(1.0, max(0.0, b[k] / n)) for k, n in zip(("x_px", "y_px"), size, strict=True)
+            )
+            out.append(Fix(kind="bounce", seconds=b["seconds"], x=x, y=y, call=b["call"]))
+    return out
+
+
+def shots_json(m: Match | Found) -> dict[str, Any]:
     return {
-        "shots": [asdict(s) for s in shots],
-        "bounces": [asdict(b) for b in bounces],
-        "kpis": asdict(kpis) if kpis else None,
+        "shots": [asdict(s) for s in m.shots],
+        "bounces": [asdict(b) for b in m.bounces],
+        "kpis": asdict(m.kpis) if m.kpis else None,
+        "checked": [asdict(c) for c in m.checked],
+        "accuracy": table(m.accuracy) if m.accuracy else None,
+    }
+
+
+def all_accuracy(sessions: Iterable[Session]) -> dict[str, Any]:
+    """In the checked rallies of all matches together."""
+    files = [s.folder / "video.court.accuracy.json" for s in sessions]
+    parts = [json.loads(f.read_text(encoding="utf-8")) for f in files if f.exists()]
+    return {
+        "matches": len(parts),
+        "rallies": sum(p["rallies"] for p in parts),
+        "table": table(total(p["counts"] for p in parts)),
     }
 
 
@@ -171,7 +210,7 @@ def as_json(m: Match, size: tuple[int, int]) -> dict[str, Any]:
         "fps": m.paths.fps,
         "players": players,
         "ball": ball_json(m.ball, size),
-        **shots_json(m.shots, m.bounces, m.kpis),
+        **shots_json(m),
         "moved": m.moved,
         # The page draws how far off a position can be, in the direction of the camera.
         "camera": asdict(m.camera) if m.camera else None,

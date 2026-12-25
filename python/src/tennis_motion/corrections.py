@@ -1,9 +1,12 @@
-"""What the user says about hits and bounces. It goes before what the program found.
+"""What the user says about hits, bounces and rallies. It goes before what the program found.
 
 Corrections are kept in <video>.court.fixes.json, apart from the results, so a new analysis uses
 them again. The file is a list of steps, and undoing takes the last step away. Each correction is a
 full statement, such as "player 1 hit a forehand here", so it still holds when a later analysis
 misses what was corrected.
+
+A checked rally is saved with everything in it. So it stays the truth to compare with when a better
+version of the program finds other hits there. See accuracy.py.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ Share = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 class Fix(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["hit", "bounce"]
+    kind: Literal["hit", "bounce", "rally"]
     seconds: float = Field(ge=0, allow_inf_nan=False)
     remove: bool = False  # nothing of this kind happened here
     player: Literal[0, 1] | None = None  # who hit it
@@ -34,6 +37,8 @@ class Fix(BaseModel):
     x: Share | None = None
     y: Share | None = None
     call: Literal["in", "out", "unclear"] | None = None  # None leaves it to the program
+    # A checked rally: between `seconds` and here, only the corrections after this one count.
+    until: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _complete(self) -> Fix:
@@ -41,6 +46,8 @@ class Fix(BaseModel):
             raise ValueError("Choose who hit the ball.")
         if not self.remove and self.kind == "bounce" and (self.x is None or self.y is None):
             raise ValueError("Click where the ball landed.")
+        if self.kind == "rally" and (self.until is None or self.until < self.seconds):
+            raise ValueError("Say where the rally ends.")
         return self
 
 
@@ -85,6 +92,10 @@ def apply_fixes(
     """Later corrections go before earlier ones."""
     events = list(events)
     for f in fixes:
+        if f.kind == "rally":
+            if not f.remove:  # what is really there follows as corrections
+                events = [e for e in events if not f.seconds <= e.seconds <= f.until]
+            continue
         near = [e for e in events if e.kind == f.kind and abs(e.seconds - f.seconds) <= SAME]
         old = min(near, key=lambda e: abs(e.seconds - f.seconds), default=None)
         events = [e for e in events if e is not old]
