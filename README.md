@@ -63,6 +63,8 @@ uv run tmotion gui
 - **Matches**: import a match video, mark the court, start the analysis and review it: the video in sync with
   the ball, a map from above, heatmaps, a shot map, a list of shots, rally length, depth and direction of shots,
   distance and speed.
+- **Badminton**: choose it for a new match to see where both players move. The shuttle, rallies and strokes can't be
+  measured yet.
 - **Swings**: import a short video of one stroke and see the skeleton, key moments, measurements and tips.
   Compare two swings side by side, and follow each measurement from day to day.
 
@@ -82,6 +84,9 @@ uv run tmotion court match.mp4                                  # positions, sta
 uv run tmotion court match.mp4 --change-ends 312 --change-ends 840   # seconds when they swapped ends
 uv run tmotion court match.mp4 --left-handed 2                  # for forehand and backhand
 ```
+
+For badminton singles, add `--sport badminton` to `calibrate`. `tmotion court` then uses `configs/badminton.yaml` by
+itself, and writes everything below except the ball, shots, bounces and `kpis.json`.
 
 `tmotion court` writes these beside the video:
 
@@ -128,6 +133,7 @@ drops to 79.6%, so the app asks for it.
 - **No ball in swing analysis.** THETIS has practice swings at about 18 FPS. Peak hand speed stands in for contact.
 - **Not tested on rallies or phone video.**
 - **Phases have no ground truth.** They were only checked by eye on a few dozen frames.
+- **Badminton was only tried in simulation**, never on a real recording. It covers singles, and only the players.
 - **Tips are hints.** All metrics together tell experts from beginners only moderately (AUC 0.70 to 0.85), and
   no coach has checked the wording.
 

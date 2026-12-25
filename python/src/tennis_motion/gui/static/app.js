@@ -14,6 +14,7 @@ function put(view, title = "") {
   view.ready?.();
 }
 
+const SPORTS = { tennis: "Tennis", badminton: "Badminton" };
 const STATUS = { // what it means, and the next step
   "no video": ["No video", null],
   "needs court": ["Court not marked yet", "Mark court"],
@@ -33,7 +34,7 @@ async function home() {
   const item = s => h("li", {},
     s.status === "no video" ? h("div", { class: "thumb" }) : h("img", { class: "thumb", src: `/api/sessions/${s.id}/frame`, alt: "", loading: "lazy" }),
     h("div", {}, h("h2", {}, s.name), h("p", { class: "soft small" },
-      `${s.players.map(p => p.name).join(" and ")}, ${plainDate(s.created.slice(0, 10))}. ${STATUS[s.status][0]}.`)),
+      `${SPORTS[s.sport]}: ${s.players.map(p => p.name).join(" and ")}, ${plainDate(s.created.slice(0, 10))}. ${STATUS[s.status][0]}.`)),
     h("div", { class: "row" },
       STATUS[s.status][1] ? h("a", { class: "button", href: `#/session/${s.id}` }, STATUS[s.status][1]) : null,
       h("button", { class: "danger", disabled: s.status === "analysing", "aria-label": `Delete ${s.name}`, onclick: remove(s) }, "Delete")));
@@ -41,7 +42,7 @@ async function home() {
     return { el: h("div", {}, h("div", { class: "top" }, h("h1", {}, "Matches"), add), h("ul", { class: "sessions" }, all.map(item))) };
   }
   return { el: h("div", { class: "empty" }, h("h1", {}, "See how both players move"),
-    h("p", {}, "Import a video of a singles match. You mark the court once, and the program follows both players and shows them on a map from above."),
+    h("p", {}, "Import a video of a tennis or badminton singles match. You mark the court once, and the program follows both players and shows them on a map from above."),
     h("p", { class: "soft" }, "Film with a fixed, raised camera that sees the whole court. Videos stay on this computer."), add) };
 }
 
@@ -60,7 +61,7 @@ function newSession() {
     go.disabled = true; wait.hidden = false;
     try {
       const players = [1, 2].map(i => ({ name: d.get(`name${i}`), hand: d.get(`hand${i}`) }));
-      s = await api("POST", "/sessions", { name: d.get("name"), players });
+      s = await api("POST", "/sessions", { name: d.get("name"), players, sport: d.get("sport") });
       await upload(`/sessions/${s.id}`, d.get("file"), v => { bar.value = v; });
       location.hash = `#/session/${s.id}`;
     } catch (err) {
@@ -74,6 +75,8 @@ function newSession() {
         const f = e.target.files[0], n = form.elements.namedItem("name");
         if (f && !n.value) n.value = f.name.replace(/\.[^.]+$/, "").slice(0, 100);
       } })),
+    h("label", {}, "Sport", h("small", {}, "Badminton shows where the players move. The shuttle and the strokes aren't measured yet."),
+      h("select", { name: "sport" }, Object.entries(SPORTS).map(([value, text]) => h("option", { value }, text)))),
     h("label", {}, "Session name", h("input", { name: "name", required: true, maxLength: 100 })),
     player(1, "Starts at the end near the camera"), player(2, "Starts at the far end"),
     wait, h("div", { class: "row" }, go, h("a", { class: "button", href: "#/" }, "Cancel")));

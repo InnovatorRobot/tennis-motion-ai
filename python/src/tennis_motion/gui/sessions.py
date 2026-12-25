@@ -17,8 +17,8 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..config import CourtConfig, find_root, load_court_config
-from ..court import Calibration
+from ..config import CourtConfig, Sport, court_file, load_court_config
+from ..court import COURTS, Calibration, Court
 from ..match import Match, analyze_match, is_quick
 from ..schema import BallPath
 from ..viewpoint import FOOT_ERROR
@@ -38,11 +38,16 @@ class Info(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
     players: list[Player] = Field(min_length=2, max_length=2)
+    sport: Sport = "tennis"  # stays the same, because the marked court belongs to it
     change_ends: list[float] = []
 
 
 class Session(Item):
     file, results_name, schema = "session.json", "results.json", Info
+
+    @property
+    def court(self) -> Court:
+        return COURTS[self.info.sport]
 
     @property
     def calibration_file(self) -> Path:
@@ -63,7 +68,7 @@ class Session(Item):
 
     def quick(self) -> bool:
         """Will the next analysis take only seconds, because the slow steps are saved?"""
-        return self.preview.exists() and is_quick(self.video, court_config())
+        return self.preview.exists() and is_quick(self.video, court_config(self.info.sport))
 
     def clear_results(self) -> None:
         super().clear_results()
@@ -79,14 +84,15 @@ class Session(Item):
             (self.folder / f"video.court.{name}").unlink(missing_ok=True)
 
 
-def court_config() -> CourtConfig:
-    return load_court_config(find_root() / "configs" / "court.yaml")
+def court_config(sport: str) -> CourtConfig:
+    return load_court_config(court_file(sport))
 
 
 def analyze_session(session: Session, job: Job) -> None:
     session.clear_results()
-    cfg = court_config()
-    progress = job.progress("Finding the ball and the players", 0, 0.99)
+    cfg = court_config(session.info.sport)
+    found = "the ball and the players" if cfg.ball else "the players"
+    progress = job.progress(f"Finding {found}", 0, 0.99)
     m = analyze_match(
         session.video,
         cfg,

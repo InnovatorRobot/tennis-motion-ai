@@ -10,12 +10,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .court import HALF_LENGTH, HALF_SINGLES, SERVICE, Calibration
+from .court import SERVICE, TENNIS, Calibration
 
-NET = 0.914  # metres, in the middle, where it is lowest
 # Feet were found to about 2% of a person's height in television clips. A lifted foot adds to that.
 FOOT_ERROR = 0.05
 GOOD_HEIGHT = 3.0
+LOW = 2.5  # for badminton, where every camera looks through the net at the far half
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class Viewpoint:
     x: float  # metres on the court, like positions of players
     y: float
     height: float
+    net: float = TENNIS.net
 
     def error(self, xy: np.ndarray) -> np.ndarray:
         """(..., 2) positions -> about how far off they can be, in metres.
@@ -35,9 +36,9 @@ class Viewpoint:
     @property
     def hidden(self) -> float:
         """How many metres of ground behind the net are only visible through it."""
-        if self.height <= NET:
+        if self.height <= self.net:
             return np.inf
-        return abs(self.y) * NET / (self.height - NET)
+        return abs(self.y) * self.net / (self.height - self.net)
 
 
 def viewpoint(c: Calibration) -> Viewpoint | None:
@@ -55,13 +56,14 @@ def viewpoint(c: Calibration) -> Viewpoint | None:
     M *= 2 / (np.linalg.norm(M[:, 0]) + np.linalg.norm(M[:, 1]))
     across, along, move = M.T
     x, y, z = -np.linalg.inv(np.column_stack([across, along, np.cross(across, along)])) @ move
-    return Viewpoint(float(x), float(y), float(z)) if z > 0 else None
+    return Viewpoint(float(x), float(y), float(z), c.court.net) if z > 0 else None
 
 
 def near_view(c: Calibration) -> float:
     """Share of the places where the near player usually stands that are inside the picture."""
-    x = np.linspace(-HALF_SINGLES - 0.5, HALF_SINGLES + 0.5, 21)
-    y = np.linspace(-HALF_LENGTH - 2, -1, 27)
+    wide, long = c.court.half_singles, c.court.half_length
+    x = np.linspace(-wide - 0.5, wide + 0.5, 21)
+    y = np.linspace(-long - c.court.room[1] / 2, -1, 27)
     feet = c.to_image(np.stack(np.meshgrid(x, y), -1))
     return float(((feet >= 0) & (feet < c.size)).all(-1).mean())
 
@@ -70,16 +72,24 @@ def advice(c: Calibration) -> list[str]:
     """What the user could do to get better results. Empty when the camera stands well."""
     out = []
     v = viewpoint(c)
-    if v and v.hidden > SERVICE + 2:
+    long = c.court.half_length
+    if v and c.sport == "badminton":
+        if v.height < LOW:
+            out.append(
+                f"The camera is only about {v.height:.1f} m high. The far player's position can be "
+                f"about {v.error(np.array([0, long])):.1f} m off. {GOOD_HEIGHT:.0f} m or higher is "
+                "much better."
+            )
+    elif v and v.hidden > SERVICE + 2:
         part = (
             "the whole far half"
-            if v.hidden >= HALF_LENGTH
+            if v.hidden >= long
             else f"the first {v.hidden:.0f} m behind the net"
         )
         out.append(
             f"The camera is only about {v.height:.1f} m high, so the net is in front of the ground "
             f"in {part}. The far player's position can be about "
-            f"{v.error(np.array([0, HALF_LENGTH])):.1f} m off, and bounces there will be hard to "
+            f"{v.error(np.array([0, long])):.1f} m off, and bounces there will be hard to "
             f"place. {GOOD_HEIGHT:.0f} m or higher is much better."
         )
     seen = near_view(c)

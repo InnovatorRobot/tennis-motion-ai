@@ -18,7 +18,7 @@ def test_every_config_is_valid(path):
     CLASSIFIERS.build(cfg.classifier)
 
 
-@pytest.mark.parametrize("name", ["court", "court_yolo11"])
+@pytest.mark.parametrize("name", ["court", "court_yolo11", "badminton"])
 def test_court_config_is_valid(name):
     cfg = load_court_config(find_root() / "configs" / f"{name}.yaml")
     assert cfg.pose.name in POSE_MODELS.names()

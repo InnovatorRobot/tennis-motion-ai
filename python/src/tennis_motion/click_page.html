@@ -35,7 +35,8 @@ const $ = id => document.getElementById(id);
 const photo = $("photo"), map = $("map"), zoom = $("zoom"), img = new Image();
 let current = names[0];
 const label = n => n.replaceAll("_", " ");
-const onMap = ([x, y]) => [120 + x * 14, 200 - y * 14];
+const scale = Math.min(120 / D.view[0], 200 / D.view[1]) * 1.3;
+const onMap = ([x, y]) => [120 + x * scale, 200 - y * scale];
 
 function dot(ctx, [x, y], r, color) {
   ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill();
@@ -53,7 +54,7 @@ function draw() {
   }
   m.clearRect(0, 0, 240, 400);
   m.strokeStyle = "#fff";
-  for (const [a, b] of [...D.lines, [[-6.4, 0], [6.4, 0]]]) {
+  for (const [a, b] of [...D.lines, [[-D.posts, 0], [D.posts, 0]]]) {
     m.beginPath(); m.moveTo(...onMap(a)); m.lineTo(...onMap(b)); m.stroke();
   }
   for (const n of names)

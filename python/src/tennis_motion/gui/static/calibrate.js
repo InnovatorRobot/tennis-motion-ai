@@ -1,10 +1,11 @@
-import { act, api, clock, drawCourt, h, HALF_H, HALF_W, notice, sharp } from "./util.js";
+import { act, api, clock, drawCourt, h, notice, sharp } from "./util.js";
 
 const label = n => n.replaceAll("_", " ").replace("center", "centre mark");
 const YELLOW = "#ffd21f", RED = "#ff4d3d";
 
 export async function calibrateView(session, done) {
-  const court = await api("GET", "/court"), names = Object.keys(court.landmarks);
+  const court = await api("GET", "/court?sport=" + session.sport), names = Object.keys(court.landmarks);
+  const [HALF_W, HALF_H] = court.view;
   const url = t => `/api/sessions/${session.id}/frame?at=${t}`;
   const points = { ...session.calibration?.points }, img = new Image();
   const [W, H] = session.video.size;
@@ -42,7 +43,7 @@ export async function calibrateView(session, done) {
     }
   }
   function drawPlan() {
-    const [c, w] = sharp(plan, HALF_H / HALF_W), [at] = drawCourt(c, w, court.lines);
+    const [c, w] = sharp(plan, HALF_H / HALF_W), [at] = drawCourt(c, w, court);
     for (const n of names) {
       c.beginPath(); c.arc(...at(court.landmarks[n]), n === current ? 9 : 6, 0, 7);
       c.fillStyle = n === current ? "#fff" : points[n] ? RED : "#86a598";

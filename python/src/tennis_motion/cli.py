@@ -11,7 +11,7 @@ from typing import Annotated
 import typer
 
 from . import experiment as ex
-from .config import ExperimentConfig, find_root, load_config
+from .config import ExperimentConfig, Sport, find_root, load_config
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
 
@@ -133,25 +133,28 @@ def calibrate(
     ] = None,
     at: Annotated[float, typer.Option(help="Use the picture at this many seconds")] = 0,
     find: Annotated[bool, typer.Option("--find", help="Find the court lines by itself")] = False,
+    sport: Annotated[Sport, typer.Option(help="Which court this is")] = "tennis",
 ) -> None:
     """Map a fixed camera to the court. Use --find, or run it without options to mark the court."""
     import cv2
 
     from . import calibrate as cal
+    from .court import COURTS
     from .find_court import find_court
     from .video import frame_at, spread_frames
     from .viewpoint import advice, viewpoint
 
-    frame = frame_at(video, at)
+    frame, kind = frame_at(video, at), COURTS[sport]
     if points is None and not find:
         page = video.with_suffix(".court.html")
-        cal.write_click_page(frame, page)
+        cal.write_click_page(frame, page, kind)
         print(f"Open {page} in a browser, mark the court and save the points. Then run:")
-        print(f'  tmotion calibrate "{video}" --points <the saved court-points.json>')
+        extra = "" if sport == "tennis" else f" --sport {sport}"
+        print(f'  tmotion calibrate "{video}" --points <the saved court-points.json>{extra}')
         return
     size = (frame.shape[1], frame.shape[0])
-    marked = cal.read_points(points, size) if points else find_court(spread_frames(video))
-    c = cal.calibrate(marked, size)
+    marked = cal.read_points(points, size) if points else find_court(spread_frames(video), kind)
+    c = cal.calibrate(marked, size, kind)
     out, picture = video.with_suffix(".court.json"), video.with_suffix(".court.jpg")
     c.save(out)
     if not cv2.imwrite(str(picture), cal.draw_court(frame, c)):
@@ -183,7 +186,7 @@ def court(
         typer.Option(help="Second at which the players changed ends. Repeat for each change."),
     ] = None,
     config: Annotated[
-        Path | None, typer.Option("--config", "-c", help="Default: configs/court.yaml")
+        Path | None, typer.Option("--config", "-c", help="Default: the one for this sport")
     ] = None,
     set_: Set = None,
     left_handed: Annotated[
@@ -194,10 +197,14 @@ def court(
     """Follow both players of a singles match and the ball, and map where the players move."""
     import numpy as np
 
-    from .config import load_court_config
+    from .config import court_file, load_court_config
+    from .court import Calibration
     from .match import analyze_match
 
-    cfg = load_court_config(config or find_root() / "configs" / "court.yaml", set_)
+    if config is None:
+        file = calibration or video.with_suffix(".court.json")
+        config = court_file(Calibration.load(file).sport if file.exists() else "tennis")
+    cfg = load_court_config(config, set_)
     hands = tuple("left" if p in (left_handed or []) else "right" for p in (1, 2))
     m = analyze_match(video, cfg, calibration, change_ends or [], map_video, hands)
     if m.moved:

@@ -20,8 +20,8 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ..calibrate import MIN_POINTS, calibrate
-from ..court import LANDMARKS, LINES, Calibration
+from ..calibrate import MIN_POINTS, calibrate, describe
+from ..court import COURTS, Calibration
 from ..find_court import find_court
 from ..video import frame_at, spread_frames
 from ..viewpoint import advice, viewpoint
@@ -89,7 +89,7 @@ def court_lines(c: Calibration) -> list[list[list[float]]]:
     """The fitted court lines in pixels, as short pieces because a lens can bend them."""
     out = []
     limit = 4 * max(c.size)
-    for a, b in LINES:
+    for a, b in c.court.lines:
         piece: list[list[float]] = []
         for p in c.to_image(np.linspace(a, b, 30)):
             if np.isfinite(p).all() and np.abs(p).max() < limit:
@@ -245,8 +245,18 @@ class Items:
 class Sessions(Items):
     prefix, work = "/api/sessions", analyze_session
 
+    async def edit(self, request: Request) -> Response:
+        """The marked court belongs to the sport, so that can't change."""
+        sport = self.item(request).info.sport
+        if (await request.json()).get("sport", sport) != sport:
+            raise ValueError("The sport can't be changed. Import the video as a new match instead.")
+        return await super().edit(request)
+
     def court(self, request: Request) -> Response:
-        return JSONResponse({"landmarks": LANDMARKS, "lines": LINES, "min_points": MIN_POINTS})
+        kind = COURTS.get(request.query_params.get("sport", "tennis"))
+        if not kind:
+            raise KeyError("This sport isn't known.")
+        return JSONResponse({**describe(kind), "min_points": MIN_POINTS})
 
     def details_of(self, s: Session) -> dict[str, Any]:
         out, c = super().details_of(s), s.calibration
@@ -254,7 +264,8 @@ class Sessions(Items):
         others = [
             {"id": o.id, "name": o.info.name}
             for o in self.store.all()
-            if o.id != s.id and video and (k := o.calibration) and [*k.size] == video["size"]
+            if o.id != s.id and video and (k := o.calibration)
+            if [*k.size] == video["size"] and k.sport == s.info.sport
         ]
         return {**out, "calibration": describe_calibration(c) if c else None, "same_size": others}
 
@@ -265,7 +276,7 @@ class Sessions(Items):
         video = await run_in_threadpool(s.video_facts)
         if not video:
             raise ValueError("Add a video first.")
-        c = await run_in_threadpool(calibrate, body.points, tuple(video["size"]))
+        c = await run_in_threadpool(calibrate, body.points, tuple(video["size"]), s.court)
         if body.save:
             s.set_calibration(c)
         return JSONResponse(describe_calibration(c))
@@ -277,13 +288,14 @@ class Sessions(Items):
             raise ValueError("Add a video first.")
         frames = spread_frames(s.video)
         size = (frames[0].shape[1], frames[0].shape[0])
-        return JSONResponse(describe_calibration(calibrate(find_court(frames), size)))
+        c = calibrate(find_court(frames, s.court), size, s.court)
+        return JSONResponse(describe_calibration(c))
 
     async def copy_calibration(self, request: Request) -> Response:
         s = self.item(request, change=True)
         c = self.store.get(str((await request.json()).get("from"))).calibration
         video = s.video_facts()
-        if not c or not video or [*c.size] != video["size"]:
+        if not c or not video or [*c.size] != video["size"] or c.sport != s.info.sport:
             raise ValueError("That court doesn't fit this video. Mark the court instead.")
         s.set_calibration(c)
         return JSONResponse(describe_calibration(c))

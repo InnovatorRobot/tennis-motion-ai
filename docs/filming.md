@@ -1,5 +1,7 @@
 # How to film a match with an iPhone
 
+This is about tennis. [Badminton](#badminton) is at the end.
+
 ## Where to put the phone
 
 **As high as you can, at least 3 m**, for example on a clamp at the top of the fence. Behind the middle of the
@@ -62,3 +64,26 @@ The app looks for the lines when you open "Mark the court". Check that the yello
 | 6 simulated views and 6 gym videos without a tennis court | None, as it should be | |
 
 It hasn't been tried on a real phone recording yet. White lines of other sports on the same court could mislead it.
+
+## Badminton
+
+The settings above apply too. Put the phone at least 3 m high if you can, for example on a balcony, and leave all of the
+court in the picture. The app measures only the players, so the frame rate matters less than for tennis.
+
+| Phone height | Far player's position can be off by |
+|---|---|
+| 1.5 m | 0.6 m |
+| 2 m | 0.4 m |
+| 3 m | 0.3 m |
+
+This is estimated for a corner, 2.5 m behind the back line and 1 m beside the court. A player who jumps seems to be
+further from the camera for that moment.
+
+The app looks for white and yellow lines. If the court has another colour, mark the points yourself.
+
+| Tried on | Found | Largest error |
+|---|---|---|
+| 24 simulated views, 1.5 to 4.5 m high, white and yellow lines | 24 of 24 | 6 cm |
+| 24 simulated views with the lines of a volleyball court, half of them also with a second badminton court | 24 of 24 | 10 cm in 23 of them, 29 cm in one |
+
+**It has never been tried on a real badminton recording.** People who walk between two courts could be mistaken for a player.

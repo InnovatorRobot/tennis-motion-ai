@@ -1,4 +1,4 @@
-import { act, api, choice, clock, COLORS, drawCourt, h, HALF_H, HALF_W, sharp } from "./util.js";
+import { act, api, choice, clock, COLORS, drawCourt, h, sharp } from "./util.js";
 
 let resume = null; // where the video was before a change of ends
 const TRAIL = 2, BALL_TRAIL = .5; // seconds
@@ -27,8 +27,9 @@ function findRallies(R) {
 }
 
 /** Time spent per place, as a picture of the court area in one colour. */
-function heatPicture(player, color) {
-  const cell = 4, w = 2 * HALF_W * cell, hh = 2 * HALF_H * cell, r = 5, grid = new Float32Array(w * hh);
+function heatPicture(player, color, [HALF_W, HALF_H]) {
+  // About as many cells for every court, so that a small one isn't blurred more.
+  const cell = 76 / HALF_H, w = Math.round(2 * HALF_W * cell), hh = Math.round(2 * HALF_H * cell), r = 5, grid = new Float32Array(w * hh);
   for (const p of player.xy) {
     if (!p) continue;
     const x = (p[0] + HALF_W) * cell, y = (HALF_H - p[1]) * cell;
@@ -50,9 +51,9 @@ function heatPicture(player, color) {
 
 export async function dashboardView(session, { reload, recalibrate }) {
   const path = `/sessions/${session.id}`, names = session.players.map(p => p.name);
-  const [court, R] = await Promise.all([api("GET", "/court"), api("GET", path + "/results")]);
+  const [court, R] = await Promise.all([api("GET", "/court?sport=" + session.sport), api("GET", path + "/results")]);
   const length = R.players[0].xy.length / R.fps;
-  const heat = R.players.map((p, i) => heatPicture(p, COLORS[i]));
+  const heat = R.players.map((p, i) => heatPicture(p, COLORS[i], court.view));
   const rough = R.players.some(p => p.stats.error > .4);
   const rallies = findRallies(R);
   let from = 0, span = length, dragging = false; // the part of the video that the timeline shows
@@ -143,9 +144,9 @@ export async function dashboardView(session, { reload, recalibrate }) {
     if (now) { c.beginPath(); c.arc(x, y, r + 6, 0, 7); c.strokeStyle = "#fff"; c.stroke(); }
   }
   function drawMap(t) {
-    const [c, w, height] = sharp(map, HALF_H / HALF_W);
+    const [c, w, height] = sharp(map, court.view[1] / court.view[0]);
     if (mode === "heat") heat.forEach((p, i) => { if (show[i]) c.drawImage(p, 0, 0, w, height); });
-    const [at, s] = drawCourt(c, w, court.lines);
+    const [at, s] = drawCourt(c, w, court);
     if (mode === "shots") for (const b of landings(show)) drawBounce(c, at, s, b, Math.abs(b.seconds - t) < .4);
     if (mode === "live") R.players.forEach((p, i) => { if (show[i]) drawPlayer(c, w, at, s, p, i, t); });
     const lost = names.filter((_, i) => show[i] && !positionAt(R.players[i], R.fps, t));
@@ -364,6 +365,7 @@ export async function dashboardView(session, { reload, recalibrate }) {
         h("div", { class: "numbers" }, stats,
           h("p", { class: "small soft" }, "Distance and speed only count the time when the position is known. Top speed is held for one second, and a sprint is faster than 15 km/h.",
             any && " “4 of 6” means 4 out of the 6 that could be judged. Shots landing too close to a line or out of sight aren't counted. Serves are judged against the service box, and are left out of the other rows. A deep shot lands within 3 m of the baseline, and near the middle means within 1.5 m of the court's middle line. A hitting position is behind or inside the baseline. Typical is the middle value.",
+            session.sport === "badminton" && " The shuttle, rallies and strokes can't be measured in badminton yet.",
             R.ball && ` The ball was found in ${share(R.ball.found)} of the pictures, and isn't drawn in the others.`)),
         shotList)),
     ready: () => { addEventListener("keydown", keys); addEventListener("pointerdown", outside); loop(); },

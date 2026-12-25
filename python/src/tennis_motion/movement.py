@@ -8,14 +8,8 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d, median_filter
 
 from .config import MovementConfig, PositionConfig
-from .court import HALF_LENGTH, SERVICE, Calibration, ground_position
+from .court import TENNIS, Calibration, Court, ground_position
 from .schema import CourtPaths, PlayerTracks
-
-ZONES = {  # metres from the net
-    "net to service line": (0.0, SERVICE),
-    "service line to baseline": (SERVICE, HALF_LENGTH),
-    "behind the baseline": (HALF_LENGTH, np.inf),
-}
 
 
 @dataclass(frozen=True)
@@ -82,7 +76,7 @@ def held_speed(xy: np.ndarray, fps: float, window: float) -> np.ndarray:
     return np.linalg.norm(xy[n:] - xy[:-n], axis=1) * fps / n
 
 
-def summarize(paths: CourtPaths, cfg: MovementConfig) -> list[Movement]:
+def summarize(paths: CourtPaths, cfg: MovementConfig, court: Court = TENNIS) -> list[Movement]:
     out = []
     for i, (xy, seen) in enumerate(zip(paths.xy, paths.seen, strict=True)):
         ok = np.isfinite(xy).all(1)
@@ -102,7 +96,7 @@ def summarize(paths: CourtPaths, cfg: MovementConfig) -> list[Movement]:
         depth = np.abs(xy[ok, 1])
         zones = {
             k: float(np.mean((depth >= a) & (depth < b))) if ok.any() else 0.0
-            for k, (a, b) in ZONES.items()
+            for k, (a, b) in court.zones.items()
         }
         out.append(
             Movement(

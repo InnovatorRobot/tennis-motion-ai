@@ -62,16 +62,16 @@ export function sharp(canvas, ratio) {
 }
 
 export const COLORS = ["#ee7d1b", "#2f86dc"];
-export const HALF_W = 10, HALF_H = 19; // metres shown around the middle of the net
 
-export function drawCourt(c, w, lines) {
-  const s = w / (2 * HALF_W), at = ([x, y]) => [(x + HALF_W) * s, (HALF_H - y) * s];
+/** `court` comes from the server. Its view is half the width and height of the map, in metres. */
+export function drawCourt(c, w, court) {
+  const [HALF_W, HALF_H] = court.view, s = w / (2 * HALF_W), at = ([x, y]) => [(x + HALF_W) * s, (HALF_H - y) * s];
   const line = (a, b) => { c.beginPath(); c.moveTo(...at(a)); c.lineTo(...at(b)); c.stroke(); };
   c.strokeStyle = "#fff";
   c.lineWidth = Math.max(1, s / 10);
-  for (const [a, b] of lines) line(a, b);
+  for (const [a, b] of court.lines) line(a, b);
   c.strokeStyle = "#b9c8c0";
-  line([-6.4, 0], [6.4, 0]);
+  line([-court.posts, 0], [court.posts, 0]);
   return [at, s];
 }
 

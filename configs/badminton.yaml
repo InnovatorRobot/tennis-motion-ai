@@ -1,0 +1,10 @@
+# How `tmotion court` analyses a badminton match: only the players so far.
+extends: court.yaml
+
+# A feathered shuttle flies differently from a tennis ball, and never bounces in play.
+ball: null
+
+# Courts in a hall are close together, so people on the next one must stay out.
+tracker:
+  name: both_ends
+  params: {margin: [1.2, 2.0], free: [0.5, 1.0]}

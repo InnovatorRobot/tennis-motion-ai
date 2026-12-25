@@ -23,7 +23,7 @@ import numpy as np
 
 from .ball import BALL_DETECTORS, Distinct, find_path, near_play
 from .config import ComponentSpec, CourtConfig, DetectionConfig
-from .court import HALF_DOUBLES, HALF_LENGTH, Calibration, CourtError, ground_position
+from .court import Calibration, CourtError, ground_position
 from .court_map import heatmap, write_map_video
 from .kpis import Kpis, measure
 from .movement import Movement, summarize, to_paths
@@ -64,8 +64,8 @@ def zoom_areas(c: Calibration, cfg: DetectionConfig) -> list[Box]:
     this covers the places where players stand with as few areas as it can, smallest player first.
     """
     size = np.array(c.size)
-    x = np.linspace(-HALF_DOUBLES - 2.5, HALF_DOUBLES + 2.5, 27)
-    y = np.linspace(-HALF_LENGTH - 4, HALF_LENGTH + 4, 65)
+    wide, long = np.add([c.court.half_doubles, c.court.half_length], c.court.room)
+    x, y = np.linspace(-wide, wide, 27), np.linspace(-long, long, 65)
     ground = np.stack(np.meshgrid(x, y), -1).reshape(-1, 2)
     feet, height = c.to_image(ground), 1.75 * c.pixels_per_metre(ground)
     needed = height * cfg.model_size / cfg.player_pixels  # largest area that is good enough
@@ -196,7 +196,7 @@ def may_play(boxes: np.ndarray, c: Calibration) -> np.ndarray:
     Someone far too small for their place is only partly visible, so the feet are somewhere else.
     """
     feet = c.to_court(np.stack([(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]], -1))
-    limit = [HALF_DOUBLES + 5, HALF_LENGTH + 8]
+    limit = np.add([c.court.half_doubles, c.court.half_length], 2 * np.array(c.court.room))
     near = (np.abs(np.nan_to_num(feet, nan=np.inf)) <= limit).all(1)
     near[near] = (boxes[near, 3] - boxes[near, 1]) > (
         SMALLEST * 1.75 * c.pixels_per_metre(feet[near])
@@ -453,6 +453,10 @@ def analyze_match(
     if not calibration.exists():
         raise CourtError(f"This camera isn't calibrated yet. Run: tmotion calibrate {video}")
     c = Calibration.load(calibration)
+    if cfg.ball and c.sport != "tennis":
+        raise ValueError(
+            f"Following the ball only works in tennis so far. Use configs/{c.sport}.yaml."
+        )
     info = video_info(video)
     video_fps, size = info.fps, info.size
     if size != c.size:
@@ -501,14 +505,14 @@ def analyze_match(
     moved = moves(shift, metres)
     tracks = swap_ends(by_end, fps, change_ends or [])
     paths = to_paths(tracks, c, fps, cfg.positions)
-    stats = summarize(paths, cfg.movement)
+    stats = summarize(paths, cfg.movement, c.court)
     shots, bounces, kpis = [], [], None
 
     out = {k: video.with_suffix(f".court.{k}") for k in ("csv", "stats.json", "heatmap.png", "mp4")}
     camera = viewpoint(c)
     write_positions(paths, camera, out["csv"])
     out["stats.json"].write_text(json.dumps([asdict(s) for s in stats], indent=2) + "\n")
-    if not cv2.imwrite(str(out["heatmap.png"]), heatmap(paths)):
+    if not cv2.imwrite(str(out["heatmap.png"]), heatmap(paths, court=c.court)):
         raise ValueError(f"Can't write {out['heatmap.png']}")
     if ball:
         out["ball.csv"] = video.with_suffix(".court.ball.csv")
@@ -524,7 +528,7 @@ def analyze_match(
             out[f"{name}.csv"] = video.with_suffix(f".court.{name}.csv")
             write_rows(rows, kind, out[f"{name}.csv"])
     if map_video:
-        write_map_video(video, tracks, paths, out["mp4"], every, ball)
+        write_map_video(video, tracks, paths, out["mp4"], every, ball, court=c.court)
     else:
         del out["mp4"]
     return Match(paths, stats, ball, camera, list(out.values()), shots, bounces, kpis, moved)

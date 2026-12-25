@@ -8,13 +8,10 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .court import HALF_DOUBLES, HALF_LENGTH, Calibration
+from .court import Calibration
 
 WIDTH = 960  # pictures are compared at this width
 LIMIT = 0.004  # a smaller shift, as a share of the picture's height, doesn't matter
-CORNERS = np.array(
-    [[x, y] for x in (-HALF_DOUBLES, HALF_DOUBLES) for y in (-HALF_LENGTH, 0, HALF_LENGTH)]
-)
 
 
 @dataclass
@@ -58,13 +55,15 @@ class Watch:
         H, fits = cv2.findHomography(self._spots[good], there[good], cv2.RANSAC, 1.5)
         if H is None or fits.sum() < max(20, 0.4 * good.sum()):
             return np.nan, np.nan
-        before = self.c.to_image(CORNERS)
+        wide, long = self.c.court.half_doubles, self.c.court.half_length
+        corners = np.array([[x, y] for x in (-wide, wide) for y in (-long, 0, long)])
+        before = self.c.to_image(corners)
         seen = ((before >= 0) & (before < self.c.size)).all(1)
         if not seen.any():
             return np.nan, np.nan
         after = cv2.perspectiveTransform((before[seen] * k)[None].astype(float), H)[0] / k
         pixels = np.linalg.norm(after - before[seen], axis=1)
-        metres = np.linalg.norm(self.c.to_court(after) - CORNERS[seen], axis=1)
+        metres = np.linalg.norm(self.c.to_court(after) - corners[seen], axis=1)
         return float(np.median(pixels) / self.c.size[1]), float(np.nanmedian(metres))
 
 

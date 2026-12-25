@@ -1,4 +1,4 @@
-"""The tennis court, and the mapping between a fixed camera's pixels and court metres.
+"""The courts of each sport, and the mapping between a fixed camera's pixels and court metres.
 
 Court coordinates are metres on the ground, with the origin under the middle of the net. Seen from
 behind the near baseline, x points right and y points away. With several cameras, "near" must mean
@@ -16,33 +16,132 @@ import numpy as np
 from .kinematics import LAN, RAN
 
 ANKLE_HEIGHT = 0.09
+# The tennis court, for the steps that only know tennis: the ball, shots and their numbers.
 HALF_LENGTH, HALF_DOUBLES, HALF_SINGLES, SERVICE = 11.885, 5.485, 4.115, 6.40
 
-# Points that are easy to recognise in a picture. Sizes are measured to the outside of the lines.
-LANDMARKS: dict[str, tuple[float, float]] = {
-    f"{end}_{name}": (x, sign * y)
-    for end, sign in (("near", -1), ("far", 1))
-    for name, x, y in (
-        ("left_doubles", -HALF_DOUBLES, HALF_LENGTH),
-        ("left_singles", -HALF_SINGLES, HALF_LENGTH),
-        ("baseline_center", 0.0, HALF_LENGTH),
-        ("right_singles", HALF_SINGLES, HALF_LENGTH),
-        ("right_doubles", HALF_DOUBLES, HALF_LENGTH),
-        ("service_left", -HALF_SINGLES, SERVICE),
-        ("service_center", 0.0, SERVICE),
-        ("service_right", HALF_SINGLES, SERVICE),
-    )
-}
+Point = tuple[float, float]
 
-LINES: list[tuple[tuple[float, float], tuple[float, float]]] = [
-    *(((-HALF_DOUBLES, y), (HALF_DOUBLES, y)) for y in (-HALF_LENGTH, HALF_LENGTH)),
-    *(((-HALF_SINGLES, y), (HALF_SINGLES, y)) for y in (-SERVICE, SERVICE)),
-    *(
-        ((x, -HALF_LENGTH), (x, HALF_LENGTH))
-        for x in (-HALF_DOUBLES, -HALF_SINGLES, HALF_SINGLES, HALF_DOUBLES)
-    ),
-    ((0.0, -SERVICE), (0.0, SERVICE)),
-]
+
+@dataclass(frozen=True)
+class Court:
+    """A kind of court, in metres. Sizes are measured to the outside of the lines."""
+
+    sport: str
+    half_length: float
+    half_doubles: float
+    half_singles: float
+    landmarks: dict[str, Point]  # points that are easy to recognise in a picture
+    lines: list[tuple[Point, Point]]
+    paint: list[tuple[Point, Point]]  # the same lines, along the middle of the paint
+    net: float  # height in the middle, where it is lowest
+    posts: float  # from the middle of the net to a post
+    room: Point  # beside and behind the court, where players still stand
+    zones: dict[str, Point]  # names for the distance from the net
+
+    @property
+    def view(self) -> Point:
+        """Half the width and height of the map."""
+        return self.half_doubles + self.room[0] + 2, self.half_length + self.room[1] + 3
+
+
+def _both_ends(points: list[tuple[str, float, float]]) -> dict[str, Point]:
+    ends = (("near", -1), ("far", 1))
+    return {f"{end}_{name}": (x, sign * y) for end, sign in ends for name, x, y in points}
+
+
+def _tennis() -> Court:
+    y, d, s, v = HALF_LENGTH, HALF_DOUBLES, HALF_SINGLES, SERVICE
+
+    def lines(y: float, d: float, s: float, v: float) -> list[tuple[Point, Point]]:
+        return [
+            *(((-d, k), (d, k)) for k in (-y, y)),
+            *(((-s, k), (s, k)) for k in (-v, v)),
+            *(((k, -y), (k, y)) for k in (-d, -s, s, d)),
+            ((0.0, -v), (0.0, v)),
+        ]
+
+    return Court(
+        sport="tennis",
+        half_length=y,
+        half_doubles=d,
+        half_singles=s,
+        landmarks=_both_ends(
+            [
+                ("left_doubles", -d, y),
+                ("left_singles", -s, y),
+                ("baseline_center", 0.0, y),
+                ("right_singles", s, y),
+                ("right_doubles", d, y),
+                ("service_left", -s, v),
+                ("service_center", 0.0, v),
+                ("service_right", s, v),
+            ]
+        ),
+        lines=lines(y, d, s, v),
+        # Lines are about 5 cm wide, and the baseline 8.
+        paint=lines(y - 0.04, d - 0.025, s - 0.025, v - 0.025),
+        net=0.914,
+        posts=d + 0.914,
+        room=(2.5, 4.0),
+        zones={
+            "net to service line": (0.0, v),
+            "service line to baseline": (v, y),
+            "behind the baseline": (y, np.inf),
+        },
+    )
+
+
+def _badminton() -> Court:
+    """Laws of Badminton, diagram A. All lines are 4 cm wide."""
+    y, d, s = 6.70, 3.05, 2.59
+    short, long = 1.98, 5.94  # the service lines; the long one is for doubles
+
+    def lines(y: float, d: float, s: float, short: float, long: float) -> list:
+        return [
+            *(((-d, k), (d, k)) for k in (-y, -long, -short, short, long, y)),
+            *(((k, -y), (k, y)) for k in (-d, -s, s, d)),
+            *(((0.0, k * short), (0.0, k * y)) for k in (-1, 1)),
+        ]
+
+    return Court(
+        sport="badminton",
+        half_length=y,
+        half_doubles=d,
+        half_singles=s,
+        landmarks=_both_ends(
+            [
+                ("back_left_doubles", -d, y),
+                ("back_left_singles", -s, y),
+                ("back_center", 0.0, y),
+                ("back_right_singles", s, y),
+                ("back_right_doubles", d, y),
+                ("long_service_left", -d, long),
+                ("long_service_center", 0.0, long),
+                ("long_service_right", d, long),
+                ("short_service_left_doubles", -d, short),
+                ("short_service_left_singles", -s, short),
+                ("short_service_center", 0.0, short),
+                ("short_service_right_singles", s, short),
+                ("short_service_right_doubles", d, short),
+            ]
+        ),
+        lines=lines(y, d, s, short, long),
+        # The short service line is measured to its edge at the net side.
+        paint=lines(y - 0.02, d - 0.02, s - 0.02, short + 0.02, long - 0.02),
+        net=1.524,
+        posts=d,
+        room=(1.0, 1.5),  # courts in a hall are close together
+        zones={
+            "front third": (0.0, y / 3),
+            "middle third": (y / 3, 2 * y / 3),
+            "back third": (2 * y / 3, np.inf),
+        },
+    )
+
+
+TENNIS, BADMINTON = _tennis(), _badminton()
+COURTS = {c.sport: c for c in (TENNIS, BADMINTON)}
+LANDMARKS = TENNIS.landmarks
 
 
 class CourtError(ValueError):
@@ -76,6 +175,11 @@ class Calibration:
     lens: float  # radial distortion; 0 when no correction was needed
     points: dict[str, tuple[float, float]]  # the clicked pixels
     errors: dict[str, float]  # metres, for each point when it was left out of the fit
+    sport: str = "tennis"
+
+    @property
+    def court(self) -> Court:
+        return COURTS[self.sport]
 
     def to_court(self, pixels: np.ndarray) -> np.ndarray:
         """(..., 2) pixels -> metres. Only right for things that touch the ground."""
@@ -105,7 +209,7 @@ class Calibration:
             w, h = d.pop("size")
             points = {n: (float(x), float(y)) for n, (x, y) in d.pop("points").items()}
             c = cls(size=(int(w), int(h)), points=points, **d)
-            if np.array(c.homography, float).shape != (3, 3):
+            if np.array(c.homography, float).shape != (3, 3) or c.sport not in COURTS:
                 raise ValueError
         except (ValueError, TypeError, KeyError, AttributeError):
             raise CourtError(f"This isn't a court calibration file: {path}") from None

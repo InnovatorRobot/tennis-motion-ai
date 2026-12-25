@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from .court import HALF_DOUBLES, HALF_LENGTH, LINES
+from .court import TENNIS, Court
 from .movement import own_side
 from .schema import BallPath, CourtPaths, PlayerTracks
 from .video import read_frames
@@ -17,34 +17,35 @@ from .video import read_frames
 COLORS = [(40, 150, 255), (255, 190, 70)]  # BGR: orange and blue
 BALL = (90, 255, 230)
 BALL_TRAIL = 0.5  # seconds
-HALF_W, HALF_H = HALF_DOUBLES + 4.5, HALF_LENGTH + 7  # metres shown around the net
 
 
-def to_map(xy: np.ndarray, scale: float) -> np.ndarray:
+def to_map(xy: np.ndarray, scale: float, court: Court = TENNIS) -> np.ndarray:
     """Court metres -> map pixels, with the far end at the top."""
-    return (np.asarray(xy) * [1, -1] + [HALF_W, HALF_H]) * scale
+    return (np.asarray(xy) * [1, -1] + court.view) * scale
 
 
-def draw_lines(img: np.ndarray, scale: float) -> None:
-    net = ((-HALF_DOUBLES - 0.9, 0.0), (HALF_DOUBLES + 0.9, 0.0))
-    for line in (*LINES, net):
-        a, b = to_map(np.array(line), scale).round().astype(int).tolist()
+def draw_lines(img: np.ndarray, scale: float, court: Court) -> None:
+    net = ((-court.posts, 0.0), (court.posts, 0.0))
+    for line in (*court.lines, net):
+        a, b = to_map(np.array(line), scale, court).round().astype(int).tolist()
         color = (190, 190, 190) if line is net else (255, 255, 255)
         cv2.line(img, a, b, color, max(1, round(scale / 12)), cv2.LINE_AA)
 
 
-def court_picture(scale: float) -> np.ndarray:
-    size = (round(2 * HALF_H * scale), round(2 * HALF_W * scale), 3)
+def court_picture(scale: float, court: Court) -> np.ndarray:
+    size = (round(2 * court.view[1] * scale), round(2 * court.view[0] * scale), 3)
     img = np.full(size, (76, 98, 52), np.uint8)
-    draw_lines(img, scale)
+    draw_lines(img, scale, court)
     return img
 
 
-def draw_players(img: np.ndarray, paths: CourtPaths, t: int, scale: float) -> None:
+def draw_players(
+    img: np.ndarray, paths: CourtPaths, t: int, scale: float, court: Court = TENNIS
+) -> None:
     """Position now, and the path of the last two seconds. A ring marks a filled-in position."""
     for i, color in enumerate(COLORS[: len(paths.xy)]):
         trail = paths.xy[i, max(0, t - round(2 * paths.fps)) : t + 1]
-        points = to_map(trail, scale)
+        points = to_map(trail, scale, court)
         for p, q in pairwise(points):
             if np.isfinite([p, q]).all():
                 p, q = (v.round().astype(int).tolist() for v in (p, q))
@@ -75,6 +76,7 @@ def write_map_video(
     every: int = 1,
     ball: BallPath | None = None,
     height: int = 720,
+    court: Court = TENNIS,
 ) -> None:
     """The video beside the map. `tracks` must be in the same player order as `paths`.
 
@@ -82,8 +84,8 @@ def write_map_video(
     """
     import imageio_ffmpeg
 
-    scale = height / (2 * HALF_H)
-    court = court_picture(scale)
+    scale = height / (2 * court.view[1])
+    empty = court_picture(scale, court)
     out = None
     for i, f in enumerate(read_frames(src)):
         t = i // every
@@ -97,8 +99,8 @@ def write_map_video(
                 cv2.rectangle(f, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
         if ball and i < len(ball.xy):
             draw_ball(f, ball.xy[max(0, i - round(BALL_TRAIL * ball.fps)) : i + 1] * k)
-        m = court.copy()
-        draw_players(m, paths, t, scale)
+        m = empty.copy()
+        draw_players(m, paths, t, scale, court)
         both = np.hstack([f, m[:height]])
         both = np.ascontiguousarray(both[: height // 2 * 2, : both.shape[1] // 2 * 2])
         if out is None:
@@ -117,21 +119,21 @@ def write_map_video(
         out.close()
 
 
-def heatmap(paths: CourtPaths, scale: float = 24) -> np.ndarray:
+def heatmap(paths: CourtPaths, scale: float = 24, court: Court = TENNIS) -> np.ndarray:
     """One half court per player, seen from behind that player. Brighter means more time there."""
     panels = []
     for i, xy in enumerate(own_side(paths.xy)):
-        img = court_picture(scale)
+        img = court_picture(scale, court)
         h, w = img.shape[:2]
-        x, y = to_map(xy[np.isfinite(xy).all(1)], scale).T
+        x, y = to_map(xy[np.isfinite(xy).all(1)], scale, court).T
         heat, _, _ = np.histogram2d(y, x, bins=(h, w), range=((0, h), (0, w)))
         heat = gaussian_filter(heat, 0.5 * scale)
         heat = np.sqrt(heat / heat.max()) if heat.max() else heat
         color = cv2.applyColorMap((heat * 255).astype(np.uint8), cv2.COLORMAP_INFERNO)
         alpha = np.clip(heat * 1.6, 0, 0.9)[..., None]
         img = (img * (1 - alpha) + color * alpha).astype(np.uint8)
-        draw_lines(img, scale)
-        half = img[round((HALF_H - 1) * scale) :]
+        draw_lines(img, scale, court)
+        half = img[round((court.view[1] - 1) * scale) :]
         text = f"Player {i + 1}"
         cv2.putText(
             half,

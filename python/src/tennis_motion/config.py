@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -67,6 +67,9 @@ class ExperimentConfig(Strict):
         spec = {"pose": self.pose.model_dump(), "tracker": self.tracker.model_dump()}
         digest = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:8]
         return f"{self.pose.name}-{self.tracker.name}-{digest}"
+
+
+Sport = Literal["tennis", "badminton"]
 
 
 class DetectionConfig(Strict):
@@ -133,6 +136,11 @@ def find_root() -> Path:
             if (p / "configs" / "baseline.yaml").exists():
                 return p
     raise FileNotFoundError("Run this inside the repository, or set TMOTION_HOME to its folder.")
+
+
+def court_file(sport: str) -> Path:
+    """How matches in this sport are analysed, unless someone chooses another file."""
+    return find_root() / "configs" / ("court.yaml" if sport == "tennis" else f"{sport}.yaml")
 
 
 def merge(base: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:

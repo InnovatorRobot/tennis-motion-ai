@@ -20,11 +20,8 @@ from scipy.optimize import least_squares
 
 from .calibrate import Points, is_spread
 from .court import (
-    HALF_DOUBLES,
-    HALF_LENGTH,
-    HALF_SINGLES,
-    LANDMARKS,
-    SERVICE,
+    TENNIS,
+    Court,
     CourtError,
     distort,
     from_unit,
@@ -39,16 +36,6 @@ HEIGHT = (0.8, 40.0)  # metres
 FAR = 90.0  # metres from the net to the camera
 MIN_SEEN = 0.6  # share of the court lines in the picture that must be found
 
-# The middle of each painted line. Court sizes go to the outside, and lines are about 5 cm wide.
-_X = np.array(
-    [-HALF_DOUBLES + 0.025, -HALF_SINGLES + 0.025, 0, HALF_SINGLES - 0.025, HALF_DOUBLES - 0.025]
-)
-_Y = np.array([-HALF_LENGTH + 0.04, -SERVICE + 0.025, SERVICE - 0.025, HALF_LENGTH - 0.04])
-_LINES = [
-    *(((_X[i], y), (_X[-1 - i], y)) for y, i in zip(_Y, (0, 1, 1, 0), strict=True)),
-    *(((x, _Y[0]), (x, _Y[-1])) for x in _X[[0, 1, 3, 4]]),
-    ((0.0, _Y[1]), (0.0, _Y[2])),
-]
 NOT_FOUND = "The court lines couldn't be found in this video. Mark the points yourself."
 
 
@@ -175,7 +162,7 @@ def _possible(H: np.ndarray) -> np.ndarray:
         )  # fmt: skip
 
 
-def _candidates(lines: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+def _candidates(lines: np.ndarray, size: tuple[int, int], court: Court) -> np.ndarray:
     """(N, 3, 3) homographies from court metres to the unit picture."""
     half = np.hypot(*size) / 2
     # The same lines in unit coordinates.
@@ -200,43 +187,50 @@ def _candidates(lines: np.ndarray, size: tuple[int, int]) -> np.ndarray:
         return np.empty((0, 3, 3))
     image = _basis(quads)
     out = []
-    for x0, x1 in combinations(_X, 2):
-        for y0, y1 in combinations(_Y, 2):
+    along = sorted({a[0] for a, b in court.paint if a[0] == b[0]})
+    across = sorted({a[1] for a, b in court.paint if a[1] == b[1]})
+    for x0, x1 in combinations(along, 2):
+        for y0, y1 in combinations(across, 2):
             for left, right, near, far in (
                 (x0, x1, y0, y1),
                 (x1, x0, y0, y1),
                 (x0, x1, y1, y0),
                 (x1, x0, y1, y0),
             ):
-                court = np.array([[left, near], [right, near], [right, far], [left, far]])
-                H = image @ np.linalg.inv(_basis(court))
+                corners = np.array([[left, near], [right, near], [right, far], [left, far]])
+                H = image @ np.linalg.inv(_basis(corners))
                 # Positive depth at the four points, which are all in front of the camera.
-                w = H[:, 2] @ np.column_stack([court, np.ones(4)]).T
+                w = H[:, 2] @ np.column_stack([corners, np.ones(4)]).T
                 H = H * np.sign(w[:, :1])[:, None]
                 H = H[(w * np.sign(w[:, :1]) > 0).all(1)]
                 out.append(H[_possible(H)])
     return np.concatenate(out)
 
 
-def _samples(step: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Points along the court lines, the direction of the line, and which line it is."""
-    p, d, n = [], [], []
-    for i, (a, b) in enumerate(_LINES):
+def _samples(court: Court, step: float) -> tuple[np.ndarray, np.ndarray]:
+    """Points along the court lines, and the direction of the line.
+
+    `step` is in metres on a tennis court, and shorter on a smaller one.
+    """
+    p, d = [], []
+    step *= court.half_length / TENNIS.half_length
+    for a, b in court.paint:
         a, b = np.array(a), np.array(b)
         length = np.linalg.norm(b - a)
         k = int(length / step)
         p.append(a + (b - a) * ((np.arange(k) + 0.5) / k)[:, None])
         d.append(np.tile((b - a) / length, (k, 1)))
-        n.append(np.full(k, i))
-    return np.concatenate(p), np.concatenate(d), np.concatenate(n)
+    return np.concatenate(p), np.concatenate(d)
 
 
-def _look(H: np.ndarray, lens: float, marks: Marks, step: float) -> tuple[np.ndarray, ...]:
+def _look(
+    H: np.ndarray, lens: float, marks: Marks, court: Court, step: float
+) -> tuple[np.ndarray, ...]:
     """For (N, 3, 3): whether each sample is in the picture, on a mark, and its length in pixels."""
     h, w = marks.on.shape
-    p, d, _ = _samples(step)
-    ends = []
-    for q in (p - d * step / 2, p + d * step / 2):
+    p, d = _samples(court, step)
+    ends, half = [], d * step / 2 * court.half_length / TENNIS.half_length
+    for q in (p - half, p + half):
         v = np.column_stack([q, np.ones(len(q))]) @ np.swapaxes(H, 1, 2)
         with np.errstate(all="ignore"):
             u = np.where(v[..., 2:] > 1e-6, v[..., :2] / v[..., 2:], np.nan)
@@ -252,22 +246,24 @@ def _look(H: np.ndarray, lens: float, marks: Marks, step: float) -> tuple[np.nda
     return seen, hit, size
 
 
-def _scores(H: np.ndarray, marks: Marks, lens: float = 0.0, step: float = 0.5) -> np.ndarray:
+def _scores(
+    H: np.ndarray, marks: Marks, court: Court, lens: float = 0.0, step: float = 0.5
+) -> np.ndarray:
     """Pixels of court line that are there, less the ones that are missing."""
     out = []
     for part in np.array_split(H, max(1, len(H) // 2000)):
-        _, hit, size = _look(part, lens, marks, step)
+        _, hit, size = _look(part, lens, marks, court, step)
         size = np.minimum(size, 40)
         out.append(((hit * 1.0 - (~hit) * 0.7) * size).sum(1))
     return np.concatenate(out)
 
 
 def _settle(
-    H: np.ndarray, marks: Marks, reaches: Sequence[float], lens: float | None
+    H: np.ndarray, marks: Marks, court: Court, reaches: Sequence[float], lens: float | None
 ) -> tuple[np.ndarray, float]:
     """Move the court onto the marks near its lines. With `lens` None, find the curvature too."""
     h, w = marks.on.shape
-    p, d, _ = _samples(0.25)
+    p, d = _samples(court, 0.25)
     ink = marks.on
     bend = lens or 0.0
     H = H / np.linalg.norm(H)
@@ -332,47 +328,53 @@ def _resize(picture: np.ndarray, width: int) -> np.ndarray:
     return cv2.resize(picture, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA)
 
 
-def find_court(pictures: Sequence[np.ndarray]) -> Points:
+def find_court(pictures: Sequence[np.ndarray], court: Court = TENNIS) -> Points:
     """Pictures of one fixed camera -> named points in pixels. More pictures hide the players."""
     size = (pictures[0].shape[1], pictures[0].shape[0])
     sharp = [_resize(p, 2 * WIDTH) for p in pictures]
     full = np.median(np.stack(sharp), 0).astype(np.uint8) if len(sharp) > 1 else sharp[0]
+    if court.sport == "badminton":  # its lines are often yellow, which is white without the blue
+        full = full.copy()
+        full[..., 0] = full[..., 1:].min(-1)
     small = _resize(full, WIDTH)
     marks = white_marks(small)
     lines = strongest_lines(marks)
     H = (
-        _candidates(lines, (small.shape[1], small.shape[0]))
+        _candidates(lines, (small.shape[1], small.shape[0]), court)
         if len(lines) >= 4
         else np.empty((0, 3, 3))
     )
     if not len(H):
         raise CourtError(NOT_FOUND)
-    best = H[np.argsort(-_scores(H, marks, step=1.0))[:400]]
-    best = best[np.argsort(-_scores(best, marks))[:40]]
-    settled = np.stack([_settle(h, marks, (6, 4), 0.0)[0] for h in best])
-    good = settled[np.argsort(-_scores(settled, marks))[:6]]
-    tries = [_settle(h, marks, (6, 5, 4, 3), None) for h in good]
-    H1, lens = max(tries, key=lambda t: _scores(t[0][None], marks, t[1])[0])
+    best = H[np.argsort(-_scores(H, marks, court, step=1.0))[:400]]
+    best = best[np.argsort(-_scores(best, marks, court))[:40]]
+    settled = np.stack([_settle(h, marks, court, (6, 4), 0.0)[0] for h in best])
+    good = settled[np.argsort(-_scores(settled, marks, court))[:6]]
+    tries = [_settle(h, marks, court, (6, 5, 4, 3), None) for h in good]
+    H1, lens = max(tries, key=lambda t: _scores(t[0][None], marks, court, t[1])[0])
     fine = white_marks(full)
-    H1, lens = _settle(H1, fine, (6, 4, 3), None)
-    _, hit, length = _look(H1[None], lens, fine, 0.25)
+    H1, lens = _settle(H1, fine, court, (6, 4, 3), None)
+    _, hit, length = _look(H1[None], lens, fine, court, 0.25)
     if (
         not _possible(H1[None] * np.sign(H1[2, 2]))[0]
         or (hit * length).sum() < MIN_SEEN * length.sum()
     ):
         raise CourtError(NOT_FOUND)
-    return _named(H1, lens, size, hit[0])
+    return _named(H1, lens, size, hit[0], court)
 
 
-def _named(H: np.ndarray, lens: float, size: tuple[int, int], hit: np.ndarray) -> Points:
+def _named(
+    H: np.ndarray, lens: float, size: tuple[int, int], hit: np.ndarray, court: Court
+) -> Points:
     """The landmarks inside the picture where a line was really found close by."""
-    p, _, _ = _samples(0.25)
+    p, _ = _samples(court, 0.25)
+    reach = 1.5 * court.half_length / TENNIS.half_length
     points: Points = {}
-    for name, xy in LANDMARKS.items():
+    for name, xy in court.landmarks.items():
         x, y = from_unit(distort(project(H, np.array(xy)), lens), size)
-        close = np.linalg.norm(p - xy, axis=1) < 1.5
+        close = np.linalg.norm(p - xy, axis=1) < reach
         if 0 <= x < size[0] and 0 <= y < size[1] and hit[close].mean() > 0.5:
             points[name] = (round(float(x), 1), round(float(y), 1))
-    if not is_spread(list(points)):
+    if not is_spread(list(points), court):
         raise CourtError(NOT_FOUND)
     return points

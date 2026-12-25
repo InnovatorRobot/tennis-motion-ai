@@ -1,15 +1,22 @@
-"""Draw a tennis court as a phone would film it: painted lines, net, fence, people and noise."""
+"""Draw a court as a phone would film it: painted lines, net, fence, people and noise."""
 
 import cv2
 import numpy as np
 from test_court import SIZE, camera
 
-from tennis_motion.court import HALF_DOUBLES, HALF_LENGTH, HALF_SINGLES, SERVICE
+from tennis_motion.court import HALF_DOUBLES, HALF_LENGTH, HALF_SINGLES, SERVICE, TENNIS
 
 PAINT = 0.05  # metres; the baseline is wider
 
 
-def _strips():
+def _strips(kind):
+    if kind.sport != "tennis":
+        half = 0.02
+        for (x0, y0), (x1, y1) in kind.paint:
+            across = y0 == y1
+            dx, dy = (0, half) if across else (half, 0)
+            yield (x0 - dx, y0 - dy), (x1 + dx, y1 + dy)
+        return
     x, s, y = HALF_DOUBLES, HALF_SINGLES, HALF_LENGTH
     for end in (-1, 1):
         yield (-x, end * y), (x, end * (y - 0.08))
@@ -35,7 +42,7 @@ def _shape(img, corners, color, view):
                 cv2.fillPoly(img, [np.round(px * 16).astype(np.int32)], color, cv2.LINE_AA, 4)
 
 
-def draw_court_scene(seed=0, people=True, court=True, **view):
+def draw_court_scene(seed=0, people=True, court=True, kind=TENNIS, paint=(225, 230, 228), **view):
     """A picture in BGR. `view` goes to `test_court.camera`."""
     rng = np.random.default_rng(seed)
     ground, around = (
@@ -50,33 +57,37 @@ def draw_court_scene(seed=0, people=True, court=True, **view):
         for y in np.arange(-24, 24, 4.0):
             _shape(img, [(x, y), (x + 4, y), (x + 4, y + 4), (x, y + 4)], around, view)
     if court:
-        x, y = HALF_DOUBLES, HALF_LENGTH
+        x, y = kind.half_doubles, kind.half_length
         for y0 in np.linspace(-y, y, 13)[:-1]:
             y1 = y0 + 2 * y / 12
             _shape(img, [(-x, y0), (x, y0), (x, y1), (-x, y1)], ground, view)
-        for (x0, y0), (x1, y1) in _strips():
+        for (x0, y0), (x1, y1) in _strips(kind):
             if abs(x1 - x0) > abs(y1 - y0):
-                _shape(img, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (225, 230, 228), view)
+                _shape(img, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], paint, view)
             else:
-                _shape(img, [(x0, y0), (x0, y1), (x1, y1), (x1, y0)], (225, 230, 228), view)
+                _shape(img, [(x0, y0), (x0, y1), (x1, y1), (x1, y0)], paint, view)
     for x in np.arange(-10, 10.1, 3):  # fence posts at the far end
         _shape(
             img, [(x, 18, 0), (x, 18, 3), (x + 0.08, 18, 3), (x + 0.08, 18, 0)], (90, 90, 90), view
         )
     net = img.copy()
-    w = 6.4
-    _shape(net, [(-w, 0, 0), (w, 0, 0), (w, 0, 0.95), (-w, 0, 0.95)], (35, 35, 35), view)
+    w, top = kind.posts, kind.net
+    low = 0.0 if kind.sport == "tennis" else 0.76
+    mesh = [(-w, 0, low), (w, 0, low), (w, 0, top), (-w, 0, top)]
+    _shape(net, mesh, (35, 35, 35), view)
     img = cv2.addWeighted(img, 0.55, net, 0.45, 0)
-    _shape(img, [(-w, 0, 0.92), (w, 0, 0.92), (w, 0, 0.99), (-w, 0, 0.99)], (235, 235, 235), view)
     _shape(
         img,
-        [(-0.025, 0, 0), (-0.025, 0, 0.92), (0.025, 0, 0.92), (0.025, 0, 0)],
+        [(-w, 0, top), (w, 0, top), (w, 0, top + 0.07), (-w, 0, top + 0.07)],
         (235, 235, 235),
         view,
     )
+    if kind.sport == "tennis":
+        band = [(-0.025, 0, 0), (-0.025, 0, top), (0.025, 0, top), (0.025, 0, 0)]
+        _shape(img, band, (235, 235, 235), view)
     if people:
-        for y in (-11.0, 12.0):
-            x = rng.uniform(-4, 4)
+        for y in (-0.93 * kind.half_length, kind.half_length):
+            x = rng.uniform(-0.7, 0.7) * kind.half_doubles
             for low, high, color in (
                 (0, 0.9, (40, 40, 40)),
                 (0.9, 1.5, (235, 235, 235)),

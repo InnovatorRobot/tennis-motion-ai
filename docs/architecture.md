@@ -26,9 +26,12 @@ video. The CLI and the app are thin layers on top.
 
 `find_court.py` looks for the court lines and proposes the points; the user checks or corrects them.
 `calibrate.py` turns court points into a `Calibration`, saved as one JSON file per camera.
-`court.py` holds the court's size and the mapping, for any stage to import, like `kinematics.py`.
+`court.py` holds the size of each sport's court and the mapping, for any stage to import, like `kinematics.py`.
 A calibration describes a camera and not an experiment, so it isn't part of the config.
 
+- **Sports:** a `Court` has the lines, named points, net and zones of one sport, and a `Calibration` knows its sport, so
+  use `c.court` instead of fixed sizes. `HALF_LENGTH` and the other constants are tennis only, for the ball, shots and
+  KPIs. `analyze_match` refuses to look for a ball in another sport.
 - **Coordinates:** metres on the ground, origin under the middle of the net. Seen from behind the near
   baseline, x points right and y points away. All cameras on a court must use the same near end.
 - **Ground only:** `to_court` is right for feet and bounces, and wrong for a ball in the air.
@@ -45,7 +48,8 @@ part of such a video.
 
 ## Match analysis
 
-`match.py` connects these steps for `tmotion court`, configured by `configs/court.yaml`.
+`match.py` connects these steps for `tmotion court`, configured by `configs/court.yaml`,
+or `configs/badminton.yaml` for badminton, which has no ball steps.
 
 | Step | Where | Output |
 |---|---|---|

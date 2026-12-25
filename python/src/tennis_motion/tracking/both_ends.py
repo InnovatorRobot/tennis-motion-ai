@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..court import HALF_DOUBLES, HALF_LENGTH, Calibration, ground_position
+from ..court import Calibration, ground_position
 from ..schema import Detections, PlayerTracks
 from .base import COURT_TRACKERS, CourtTracker
 
@@ -26,12 +26,13 @@ class BothEndsTracker(CourtTracker):
         max_gap: float = 1.0,  # seconds; after a longer gap the path may restart anywhere
         restart_cost: float = 0.5,  # in seconds of tracking
     ) -> None:
-        line = np.array([HALF_DOUBLES, HALF_LENGTH])
-        self.limit, self.free = line + margin, line + free
+        self.margin, self.often = margin, free
         self.outside_cost, self.still_cost = outside_cost, still_cost
         self.max_speed, self.max_gap, self.restart_cost = max_speed, max_gap, restart_cost
 
     def track(self, frames: list[Detections], court: Calibration, fps: float) -> PlayerTracks:
+        line = np.array([court.court.half_doubles, court.court.half_length])
+        limit, free = line + self.margin, line + self.often
         T = len(frames)
         tracks = PlayerTracks(np.full((2, T, 17, 3), np.nan), np.full((2, T, 5), np.nan))
         count = [len(f.boxes) for f in frames]
@@ -41,11 +42,11 @@ class BothEndsTracker(CourtTracker):
         boxes = np.concatenate([f.boxes for f in frames])
         keypoints = np.concatenate([f.keypoints for f in frames])
         at = ground_position(keypoints, boxes, court)
-        ok = (np.abs(np.nan_to_num(at, nan=np.inf)) <= self.limit).all(1)
+        ok = (np.abs(np.nan_to_num(at, nan=np.inf)) <= limit).all(1)
         frame, boxes, keypoints, at = frame[ok], boxes[ok], keypoints[ok], at[ok]
 
-        outside = np.linalg.norm(np.maximum(np.abs(at) - self.free, 0), axis=1)
-        still = 2 * np.maximum(self._occupied(frame, at) - 0.5, 0)
+        outside = np.linalg.norm(np.maximum(np.abs(at) - free, 0), axis=1)
+        still = 2 * np.maximum(self._occupied(frame, at, limit) - 0.5, 0)
         value = (
             1
             - self.outside_cost * outside
@@ -60,13 +61,13 @@ class BothEndsTracker(CourtTracker):
             tracks.boxes[end, frame[path]] = boxes[path]
         return tracks
 
-    def _occupied(self, frame: np.ndarray, at: np.ndarray) -> np.ndarray:
+    def _occupied(self, frame: np.ndarray, at: np.ndarray, limit: np.ndarray) -> np.ndarray:
         """How often anyone is within about a metre of each position.
 
         As a share of the pictures with anyone in them, because not every picture is searched.
         """
-        cell = np.floor((at + self.limit) / 0.5).astype(int) + 1
-        shape = tuple(np.ceil(self.limit * 4).astype(int) + 3)
+        cell = np.floor((at + limit) / 0.5).astype(int) + 1
+        shape = tuple(np.ceil(limit * 4).astype(int) + 3)
         near = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
         marks = np.concatenate([np.ravel_multi_index((cell + d).T, shape) for d in near])
         once = np.unique(np.tile(frame, len(near)) * np.int64(np.prod(shape)) + marks)
