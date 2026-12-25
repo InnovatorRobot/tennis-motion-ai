@@ -16,21 +16,23 @@ from pathlib import Path
 import numpy as np
 import sklearn
 import yaml
+from joblib import Parallel, delayed
 from sklearn.metrics import confusion_matrix, f1_score
 from sklearn.model_selection import GroupKFold
 
 from . import __version__
-from .analyzer import default_bundle
-from .classifiers import CLASSIFIERS
+from .analyzer import GRIP, default_bundle
+from .classifiers import CLASSIFIERS, StrokeClassifier
 from .config import ExperimentConfig, find_root
 from .datasets import DATASETS
+from .hands import HandModel, accuracy_by_swings, mirrored
 from .metrics import compute_metrics
 from .pose import POSE_MODELS
 from .preprocess import flip, to_swing
 from .reference import build_reference
 from .registry import load_plugins
-from .schema import STROKES, Clip, PoseSequence, Swing, SwingError
-from .segmentation import SEGMENTERS
+from .schema import STROKES, Clip, PoseSequence, Swing, SwingError, kind_of
+from .segmentation import SEGMENTERS, build_segmenters
 from .tracking import TRACKERS
 from .video import extract_pose
 
@@ -86,13 +88,45 @@ def load_samples(cfg: ExperimentConfig) -> tuple[list[Sample], dict[str, str]]:
             usable.append((c, swing))
         except SwingError as e:
             skipped[c.id] = str(e)
-    # A player's racket hand never changes, so vote over their clips. Backhands don't vote:
+    # A player's racket hand never changes. If the dataset doesn't know it, vote over the player's
+    # clips. That depends on the pose model and can be wrong. Backhands don't vote:
     # with two hands on the racket, the guess says little.
     votes: dict[str, Counter] = defaultdict(Counter)
     for c, s in usable:
         votes[c.player][s.hand] += 1 if c.stroke != "backhand" else 0
     hand = {p: v.most_common(1)[0][0] for p, v in votes.items()}
-    return [Sample(c, with_hand(s, hand[c.player]), s) for c, s in usable], skipped
+    return [Sample(c, with_hand(s, c.hand or hand[c.player]), s) for c, s in usable], skipped
+
+
+def train_grip(cfg: ExperimentConfig, samples: list[Sample], use: np.ndarray) -> StrokeClassifier:
+    """Tells one-handed from two-handed backhands, in the same way as strokes."""
+    model = CLASSIFIERS.build(cfg.classifier)
+    model.fit([samples[i].swing for i in use], [str(samples[i].clip.hands) for i in use])
+    return model
+
+
+def build_references(
+    cfg: ExperimentConfig, samples: list[Sample]
+) -> tuple[dict[str, dict], dict[str, float]]:
+    """For each kind of stroke: the expert reference, and how well it tells who is an expert."""
+    segmenters = build_segmenters(cfg)
+    kinds: dict[str, list[Sample]] = defaultdict(list)
+    for s in samples:
+        if s.clip.expert is not None and s.clip.stroke in segmenters:
+            kinds[kind_of(s.clip.stroke, s.clip.hands)].append(s)
+    reference, auc = {}, {}
+    for kind, all_of_kind in kinds.items():
+        use, values = [], []
+        for s in all_of_kind:
+            try:
+                phases = segmenters[s.clip.stroke].segment(s.swing)
+            except SwingError:
+                continue
+            use.append(s.clip)
+            values.append(compute_metrics(s.swing, phases, s.clip.stroke))
+        if len({c.expert for c in use}) == 2:
+            reference[kind], auc[kind] = build_reference(use, values, cfg.feedback)
+    return reference, auc
 
 
 def player_bootstrap(
@@ -121,24 +155,60 @@ def git_state() -> str:
         return "unknown"
 
 
+def evaluate_split(
+    cfg: ExperimentConfig, samples: list[Sample], train: np.ndarray, test: np.ndarray
+) -> tuple[list[str], list[str], list[str], np.ndarray, list[int]]:
+    """Train on some players and test everything that is learned on the others.
+
+    -> strokes with the right hand, with a guessed hand and with the hand that the model found;
+    the evidence for the hand, above 0 where it is right; and hands on the racket, 0 for others.
+    """
+    load_plugins(cfg.plugins)  # this may run in a new process
+    learn, new = [samples[i].swing for i in train], [samples[i].swing for i in test]
+    model = CLASSIFIERS.build(cfg.classifier)
+    model.fit(learn, [samples[i].clip.stroke for i in train])
+    hands = HandModel()
+    hands.fit(learn)
+    evidence = hands.evidence(new) * [1 if s.hand == "right" else -1 for s in new]
+    turned = [s if e > 0 else mirrored(s) for s, e in zip(new, evidence, strict=True)]
+    grips = [0] * len(test)
+    known = np.array([i for i in train if samples[i].clip.hands], int)
+    if len({samples[i].clip.hands for i in known}) == 2:
+        backhand = train_grip(cfg, samples, known).predict(new)
+        grips = [
+            int(g) if samples[i].clip.hands else 0 for i, g in zip(test, backhand, strict=True)
+        ]
+    guessed = [samples[i].guessed for i in test]
+    strokes = (model.predict(x) for x in (new, guessed, turned))
+    return (*strokes, evidence, grips)
+
+
 def run(cfg: ExperimentConfig) -> Path:
     """Evaluate with folds split by player, then train a bundle on everything."""
     load_plugins(cfg.plugins)
     samples, skipped = load_samples(cfg)
     y = np.array([s.clip.stroke for s in samples])
     players = np.array([s.clip.player for s in samples])
-    swings, guessed = [s.swing for s in samples], [s.guessed for s in samples]
+    swings = [s.swing for s in samples]
 
     ev = cfg.evaluation
     shape = (ev.repeats, len(y))
     predicted, predicted_guess = np.empty(shape, object), np.empty(shape, object)
-    for r in range(ev.repeats):
-        folds = GroupKFold(ev.folds, shuffle=True, random_state=ev.seed + r)
-        for train, test in folds.split(y, y, players):
-            model = CLASSIFIERS.build(cfg.classifier)
-            model.fit([swings[i] for i in train], [str(y[i]) for i in train])
-            predicted[r, test] = model.predict([swings[i] for i in test])
-            predicted_guess[r, test] = model.predict([guessed[i] for i in test])
+    found_hand, evidence = np.empty(shape, object), np.zeros(shape)
+    grip, found_grip = np.array([s.clip.hands or 0 for s in samples]), np.zeros(shape, int)
+    splits = [
+        (r, train, test)
+        for r in range(ev.repeats)
+        for train, test in GroupKFold(ev.folds, shuffle=True, random_state=ev.seed + r).split(
+            y, y, players
+        )
+    ]
+    # Starting extra processes only pays off for real datasets.
+    jobs = Parallel(n_jobs=-1 if len(y) > 200 else 1)
+    done = jobs(delayed(evaluate_split)(cfg, samples, train, test) for _, train, test in splits)
+    for (r, _, test), out in zip(splits, done, strict=True):
+        predicted[r, test], predicted_guess[r, test], found_hand[r, test] = out[:3]
+        evidence[r, test], found_grip[r, test] = out[3:]
     correct = (predicted == y).mean(0)  # per clip, averaged over repeats
     true_all, predicted_all = np.tile(y, ev.repeats), predicted.ravel().astype(str)
     scores = {
@@ -146,19 +216,18 @@ def run(cfg: ExperimentConfig) -> Path:
         "accuracy_ci95": player_bootstrap(correct, players, ev.bootstrap, ev.seed),
         "accuracy_per_repeat": [float(a) for a in (predicted == y).mean(1)],
         "accuracy_guessed_hand": float((predicted_guess == y).mean()),
+        "accuracy_found_hand": float((found_hand == y).mean()),
+        "hand_by_swings": accuracy_by_swings(evidence.mean(0), players),
         "macro_f1": float(f1_score(true_all, predicted_all, average="macro")),
         "labels": list(STROKES),
         "confusion": confusion_matrix(true_all, predicted_all, labels=list(STROKES)).tolist(),
     }
 
-    reference: dict = {}
-    forehands = [s for s in samples if s.clip.stroke == "forehand" and s.clip.expert is not None]
-    if len({s.clip.expert for s in forehands}) == 2:
-        segmenter = SEGMENTERS.build(cfg.segmenter)
-        values = [compute_metrics(s.swing, segmenter.segment(s.swing)) for s in forehands]
-        reference, scores["skill_auc"] = build_reference(
-            [s.clip for s in forehands], values, cfg.feedback
-        )
+    if len(set(grip) - {0}) == 2:
+        asked = found_grip[:, grip > 0]
+        scores["backhand_hands_accuracy"] = float((asked == grip[grip > 0]).mean())
+
+    reference, scores["skill_auc"] = build_references(cfg, samples)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     folder = find_root() / "runs" / f"{stamp}-{cfg.name}"
@@ -167,6 +236,12 @@ def run(cfg: ExperimentConfig) -> Path:
     final = CLASSIFIERS.build(cfg.classifier)
     final.fit(swings, [str(v) for v in y])
     final.save(bundle)
+    hand_model = HandModel()
+    hand_model.fit(swings)
+    hand_model.save(bundle)
+    if len(set(grip) - {0}) == 2:
+        (bundle / GRIP).mkdir()
+        train_grip(cfg, samples, np.flatnonzero(grip)).save(bundle / GRIP)
     results = {
         "name": cfg.name,
         "created": stamp,

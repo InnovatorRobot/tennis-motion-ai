@@ -1,0 +1,9 @@
+# Matches with YOLO11 (AGPL-3.0), to compare with: tmotion court match.mp4 -c <this file>
+extends: court.yaml
+pose:
+  name: yolo_onnx
+  params: {weights: yolo11n-pose, confidence: 0.3, iou: 0.6}
+
+# It found all test players at 100 pixels, about half at 76 and none at 48.
+# It finds joints together with people, so it has to search every picture.
+detection: {player_pixels: 110, model_size: 640, search_fps: null}

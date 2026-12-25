@@ -30,9 +30,9 @@ except FileNotFoundError:
     st.stop()
 
 with st.sidebar:
-    arm = st.radio("Racket arm", ["right", "left"], horizontal=True)
+    arm = st.radio("Racket arm", ["auto", "right", "left"], horizontal=True)
     mirrored = st.checkbox("Mirrored video", help="Tick this for selfie video and THETIS clips.")
-    hand = {"right": "left", "left": "right"}[arm] if mirrored else arm
+    hand = {"right": "left", "left": "right"}.get(arm, arm) if mirrored else arm
     stroke = st.selectbox("Stroke", ["auto", "forehand", "backhand", "serve"])
     st.divider()
     st.caption(
@@ -64,11 +64,8 @@ except ValueError as e:
 
 left, right = st.columns([3, 2])
 left.video(video, loop=True, autoplay=True, muted=True)
-right.subheader(a.stroke.title())
+right.subheader(a.kind.capitalize())
 right.caption("The racket arm is drawn in yellow. If it's the wrong arm, change the sidebar.")
-if not a.phases:
-    right.info("Only forehands get a full analysis. If this is one, choose it in the sidebar.")
-    st.stop()
 
 tips = [f for f in a.findings if f.tip]
 right.markdown("**What to work on**" if tips else "Nothing stands out from the expert swings.")

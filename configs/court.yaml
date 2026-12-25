@@ -1,0 +1,14 @@
+# How `tmotion court` analyses a match video.
+pose:
+  name: yolox_mediapipe
+  params: {weights: yolox_tiny, joints: pose_landmarker_full, confidence: 0.3, iou: 0.6}
+
+# These fit yolox_tiny. Another model needs its own numbers, see court_yolo11.yaml.
+detection: {player_pixels: 50, model_size: 416}
+
+tracker:
+  name: both_ends
+
+# Needs a camera that stands still. Use `--set ball=null` to leave the ball out.
+ball:
+  name: moving_spots

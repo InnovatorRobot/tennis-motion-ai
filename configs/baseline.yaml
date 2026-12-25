@@ -1,13 +1,13 @@
 # The reference setup. Every other config extends this one and changes as little as possible.
 name: baseline
-description: YOLO11n pose, SVM on joint positions around peak hand speed.
+description: MediaPipe pose, SVM on joint positions around peak hand speed.
 
 dataset:
   name: thetis
 
 pose:
-  name: yolo_onnx
-  params: {weights: yolo11n-pose, confidence: 0.3, iou: 0.6}
+  name: mediapipe
+  params: {weights: pose_landmarker_full}
 
 tracker:
   name: largest_iou

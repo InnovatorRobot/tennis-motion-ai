@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import cv2
@@ -9,6 +10,8 @@ import numpy as np
 import pytest
 from synthetic import SIZE, make_keypoints
 
+from tennis_motion import experiment as ex
+from tennis_motion.config import load_config
 from tennis_motion.datasets import DATASETS, Dataset
 from tennis_motion.pose import POSE_MODELS, PoseModel
 from tennis_motion.schema import Clip, Detections
@@ -73,3 +76,15 @@ classifier: {{name: svm}}
 evaluation: {{folds: 3, repeats: 2, bootstrap: 100}}
 """)
     return tmp_path
+
+
+@pytest.fixture
+def trained(home, tmp_path_factory):
+    """`home` with a trained model. Every home has the same players, so train only once."""
+    kept = tmp_path_factory.getbasetemp() / "trained"
+    if not kept.exists():
+        cfg = load_config(home / "configs" / "baseline.yaml")
+        ex.extract(cfg)
+        ex.promote(ex.run(cfg))
+        shutil.copytree(home / "artifacts", kept)
+    shutil.copytree(kept, home / "artifacts", dirs_exist_ok=True)
