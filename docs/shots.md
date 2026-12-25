@@ -19,6 +19,20 @@ Three seconds without a hit or bounce end a rally. A ball that stays at one end 
 
 A bounce on the side of the player who hit the ball isn't counted as where the shot landed.
 
+## Corrections by hand
+
+In the app, "Correct shots" changes the player, stroke or call of a shot, removes it, or adds a missing shot or landing.
+Rallies, numbers, map and exported files follow at once, in about 1.2 seconds for a match of one hour.
+
+`corrections.py` keeps them in `<video>.court.fixes.json`, apart from what was found. They are applied to the hits and
+bounces before shots and rallies are made from them, in the app and in `tmotion court`.
+
+- **A correction is a full statement**, such as "player 2 hit a forehand at 3.4 s". It replaces the nearest hit within 0.2
+  seconds, or adds one. So it survives a new analysis, a new court marking, and a hit that isn't found again.
+- **Undo** takes back the last step. The file keeps all of them in order.
+- **As labels:** `shots.csv` and `bounces.csv` say what was corrected, and `bounces.csv` has the place in the picture. A shot without a correction
+  only means that nobody changed it, not that someone checked it.
+
 ## Match numbers
 
 `kpis.py` turns shots, bounces and positions into `match.court.kpis.json`. The limits below are in `KpiConfig`.

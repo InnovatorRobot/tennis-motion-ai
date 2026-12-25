@@ -40,6 +40,9 @@ slow steps are saved.
 Marks on a timeline are shots, and the dark bars below are rallies. Zoom in to 10 minutes, one minute or 10 seconds.
 A strip then shows the whole video, and a click on it goes there. Marks are left out when they would touch each other.
 
+"Correct shots" puts the list of rallies beside the video, to change, remove or add shots and landings. See
+[shots.md](shots.md#corrections-by-hand).
+
 Open a rally in the list, and click a time to see that shot. "Export" has all the files. The app warns when the camera moved.
 
 ## Swing screens

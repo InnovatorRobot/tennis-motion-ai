@@ -62,7 +62,7 @@ uv run tmotion gui
 
 - **Matches**: import a match video, mark the court, start the analysis and review it: the video in sync with
   the ball, a map from above, heatmaps, a shot map, a list of shots, rally length, depth and direction of shots,
-  distance and speed.
+  distance and speed. Wrong or missing shots can be corrected by hand.
 - **Badminton**: choose it for a new match to see where both players move. The shuttle, rallies and strokes can't be
   measured yet.
 - **Swings**: import a short video of one stroke and see the skeleton, key moments, measurements and tips.
@@ -99,7 +99,8 @@ itself, and writes everything below except the ball, shots, bounces and `kpis.js
 | `match.court.csv` | Every position in metres, marked as seen, filled in or unknown |
 | `match.court.ball.csv` | The ball in every picture, in pixels, marked in the same way |
 | `match.court.shots.csv` | Every shot: time, player, stroke and position |
-| `match.court.bounces.csv` | Every bounce: place in metres, possible error, and in, out or unclear |
+| `match.court.bounces.csv` | Every bounce: place in metres and in the picture, possible error, and in, out or unclear |
+| `match.court.fixes.json` | Your corrections from the app, if there are any. Every new analysis uses them |
 
 `tmotion calibrate <video> --find` finds the court lines by itself. To do it by hand, mark at least 4 court points, and preferably 8 or more, so that the calibration can measure its own
 error and correct a curved lens. Calibrate again if the camera moves or zooms.

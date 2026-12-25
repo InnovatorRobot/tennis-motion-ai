@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
@@ -21,13 +22,14 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..calibrate import MIN_POINTS, calibrate, describe
+from ..corrections import Fix
 from ..court import COURTS, Calibration
 from ..find_court import find_court
 from ..video import frame_at, spread_frames
 from ..viewpoint import advice, viewpoint
 from .items import Store, video_facts, video_suffix
 from .jobs import Jobs
-from .sessions import Session, analyze_session
+from .sessions import Session, analyze_session, correct_session
 from .swings import MAX_SECONDS, SwingItem, analyze_swing, model, pose_key, tips, trained
 
 STATIC = Path(__file__).with_name("static")
@@ -39,6 +41,7 @@ DOWNLOADS = {
     "heatmap.png": "video.court.heatmap.png",
     "shots.csv": "video.court.shots.csv",
     "bounces.csv": "video.court.bounces.csv",
+    "corrections.json": "video.court.fixes.json",
 }
 
 
@@ -50,6 +53,11 @@ class PointsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     points: dict[str, tuple[float, float]]
     save: bool = False
+
+
+class FixesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fixes: list[Fix] = Field(min_length=1, max_length=10)
 
 
 class SameOrigin:
@@ -244,6 +252,7 @@ class Items:
 
 class Sessions(Items):
     prefix, work = "/api/sessions", analyze_session
+    correcting = Lock()
 
     async def edit(self, request: Request) -> Response:
         """The marked court belongs to the sport, so that can't change."""
@@ -300,6 +309,19 @@ class Sessions(Items):
         s.set_calibration(c)
         return JSONResponse(describe_calibration(c))
 
+    async def correct(self, request: Request) -> Response:
+        """POST adds corrections as one step, and DELETE takes the last step back."""
+        s, step = self.item(request, change=True), None
+        if request.method == "POST":
+            step = FixesBody.model_validate(await request.json()).fixes
+        return JSONResponse(await run_in_threadpool(self._correct, s, step))
+
+    def _correct(self, s: Session, step: list[Fix] | None) -> dict[str, Any]:
+        with self.correcting:  # two at once would lose one of them
+            if self.jobs.active(s.id):
+                raise Busy("Wait until the analysis is finished, or cancel it first.")
+            return correct_session(s, step)
+
     def download(self, request: Request) -> Response:
         s, name = self.item(request), request.path_params["name"]
         if name not in DOWNLOADS or not (s.folder / DOWNLOADS[name]).exists():
@@ -315,6 +337,7 @@ class Sessions(Items):
             Route(one + "/calibration", self.fit, methods=["POST"]),
             Route(one + "/calibration/found", self.find),
             Route(one + "/calibration/copy", self.copy_calibration, methods=["POST"]),
+            Route(one + "/corrections", self.correct, methods=["POST", "DELETE"]),
             Route(one + "/files/{name}", self.download),
         ]
 

@@ -159,4 +159,24 @@ details form { margin-top: 12px; }
 .menu a:hover { background: var(--page); }
 .shots { border: 0; border-radius: 0; }
 .shots td { font-size: 16px; padding-top: 4px; padding-bottom: 4px; }
-.shots thead th { position: sticky; top: 0; background: var(--card); }
+.shots thead tr > * { position: sticky; top: 0; background: var(--card); }
+.correct, .tools { display: grid; gap: 10px; justify-items: start; }
+.correct { border-top: 1px solid var(--line); padding-top: 12px; }
+.correct [aria-pressed=true] { background: var(--ink); color: #fff; }
+.tools select, .edit select { width: auto; min-width: 115px; }
+.dash .film.point { cursor: crosshair; outline: 3px solid var(--focus); outline-offset: -3px; }
+.dash:not(.fixing) .fix { display: none; }
+.dash.fixing { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.dash.fixing > .side, .dash.fixing > .numbers { display: none; }
+.dash.fixing > .shotlist { grid-column: 2; grid-row: 1; }
+.dash.fixing > :first-child { position: sticky; top: 8px; }
+.fixing .tall { max-height: 75vh; }
+.mark { margin-left: 6px; }
+.edit td { background: #eef3ef; vertical-align: middle; }
+@media (max-width: 900px) {
+  .dash.fixing { grid-template-columns: minmax(0, 1fr); }
+  .dash.fixing > .shotlist { grid-column: auto; grid-row: auto; }
+  .dash.fixing > :first-child { display: contents; }
+  .dash.fixing .film { position: sticky; top: 0; z-index: 2; }
+  .dash.fixing .play { margin-top: -20px; }
+}

@@ -3,12 +3,14 @@
 data/sessions/<id>/session.json         name, players, and when they changed ends
                    video.<ext>          the imported video
                    video.court.*        what `tmotion calibrate` and `tmotion court` write
+                   video.court.fixes.json  corrections by the user, kept in every new analysis
                    preview.mp4          the video in a format that browsers can play
                    results.json         written last, so it exists only for a complete analysis
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
@@ -18,8 +20,11 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import CourtConfig, Sport, court_file, load_court_config
+from ..corrections import Fix, load_fixes, save_fixes
 from ..court import COURTS, Calibration, Court
-from ..match import Match, analyze_match, is_quick
+from ..kpis import Kpis
+from ..match import Match, analyze_match, correct_shots, is_quick
+from ..rally import Bounce, Shot
 from ..schema import BallPath
 from ..viewpoint import FOOT_ERROR
 from .items import Item, write_json
@@ -84,6 +89,40 @@ class Session(Item):
             (self.folder / f"video.court.{name}").unlink(missing_ok=True)
 
 
+def correct_session(session: Session, step: list[Fix] | None) -> dict[str, Any]:
+    """Add a step of corrections, or take back the last one with None. -> what changes on the page.
+
+    Nothing is saved when the new numbers can't be worked out.
+    """
+    if not session.results.exists():
+        raise ValueError("Analyse the match first.")
+    cfg = court_config(session.info.sport)
+    if not cfg.ball:
+        raise ValueError("Shots can only be corrected in tennis so far.")
+    steps = load_fixes(session.video)
+    if step is None and not steps:
+        raise ValueError("There is nothing to undo.")
+    length = session.video_facts()["seconds"]
+    if step and any(f.seconds > length for f in step):
+        raise ValueError("This moment is after the end of the video.")
+    steps = steps[:-1] if step is None else [*steps, step]
+    hands = tuple(p.hand for p in session.info.players)
+    found = correct_shots(session.video, cfg, steps, session.info.change_ends, hands)
+    new = {**shots_json(*found), "corrections": len(steps)}
+    save_fixes(session.video, steps)
+    old = json.loads(session.results.read_text(encoding="utf-8"))
+    write_json(session.results, {**old, **new})
+    return new
+
+
+def shots_json(shots: list[Shot], bounces: list[Bounce], kpis: Kpis | None) -> dict[str, Any]:
+    return {
+        "shots": [asdict(s) for s in shots],
+        "bounces": [asdict(b) for b in bounces],
+        "kpis": asdict(kpis) if kpis else None,
+    }
+
+
 def court_config(sport: str) -> CourtConfig:
     return load_court_config(court_file(sport))
 
@@ -104,7 +143,8 @@ def analyze_session(session: Session, job: Job) -> None:
         copy=None if has_preview(session) else partial(make_preview, session),
     )
     progress(1.0)  # last chance to cancel
-    write_json(session.results, as_json(m, session.calibration.size))
+    done = {**as_json(m, session.calibration.size), "corrections": len(load_fixes(session.video))}
+    write_json(session.results, done)
 
 
 def as_json(m: Match, size: tuple[int, int]) -> dict[str, Any]:
@@ -131,9 +171,7 @@ def as_json(m: Match, size: tuple[int, int]) -> dict[str, Any]:
         "fps": m.paths.fps,
         "players": players,
         "ball": ball_json(m.ball, size),
-        "shots": [asdict(s) for s in m.shots],
-        "bounces": [asdict(b) for b in m.bounces],
-        "kpis": asdict(m.kpis) if m.kpis else None,
+        **shots_json(m.shots, m.bounces, m.kpis),
         "moved": m.moved,
         # The page draws how far off a position can be, in the direction of the camera.
         "camera": asdict(m.camera) if m.camera else None,

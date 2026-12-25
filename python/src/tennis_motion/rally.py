@@ -263,6 +263,9 @@ class Bounce:
     call: str  # "in", "out" or "unclear": the singles court, or the box for a serve
     rally: int
     shot: int | None  # index of the shot that landed here
+    x_px: float | None = None  # where it is in the picture
+    y_px: float | None = None
+    corrected: bool = False  # the user said so
 
 
 @dataclass(frozen=True)
@@ -273,6 +276,7 @@ class Shot:
     x: float | None  # where the player stood
     y: float | None
     rally: int
+    corrected: bool = False
 
 
 def bounce_place(
@@ -322,7 +326,7 @@ def stroke_of(e: BallEvent, tracks: PlayerTracks, fps: float, hand: str, serve: 
     """
     k = min(int(e.seconds * fps + 0.5), tracks.boxes.shape[1] - 1)
     p = tracks.keypoints[e.end, k]
-    if not (p[[LSH, RSH], 2] > 0.3).all():
+    if not (p[[LSH, RSH], 2] > 0.3).all() or not np.isfinite(e.xy).all():
         return "unknown"
     middle, height = (
         p[[LSH, RSH], :2].mean(0),
@@ -362,7 +366,8 @@ def find_shots(
             for e in group
         }
         # A ball that stays at one end is someone bouncing it, not playing.
-        if len(sides) < 2 or all(e.kind == "bounce" for e in group):
+        sure = any(e.corrected and e.kind == "hit" for e in group)
+        if not sure and (len(sides) < 2 or all(e.kind == "bounce" for e in group)):
             continue
         rally += 1
         first, landed, hit_from = True, True, NEAR
@@ -373,11 +378,14 @@ def find_shots(
                 across = not first and place[1] * (1 if hit_from == NEAR else -1) > -2 * error
                 shot = len(shots) - 1 if across and not landed else None
                 x, y = place.round(2).tolist()
-                if shot is not None and shots[shot].stroke == "serve":
+                if e.call:
+                    said = e.call
+                elif shot is not None and shots[shot].stroke == "serve":
                     said = call_serve(place, error, (shots[shot].x, hit_from))
                 else:
                     said = call(place, error)
-                bounces.append(Bounce(e.seconds, x, y, error, said, rally, shot))
+                at = e.xy.round(1).tolist()
+                bounces.append(Bounce(e.seconds, x, y, error, said, rally, shot, *at, e.corrected))
                 landed |= across
                 continue
             player = (
@@ -387,7 +395,7 @@ def find_shots(
             at = paths.xy[player, k]
             x, y = at.round(2).tolist() if np.isfinite(at).all() else (None, None)
             back = y is None or abs(y) > HALF_LENGTH - SERVE_FROM
-            stroke = stroke_of(e, tracks, fps, hands[player], first and back)
-            shots.append(Shot(e.seconds, player, stroke, x, y, rally))
+            stroke = e.stroke or stroke_of(e, tracks, fps, hands[player], first and back)
+            shots.append(Shot(e.seconds, player, stroke, x, y, rally, e.corrected))
             first, landed, hit_from = False, False, e.end
     return shots, bounces

@@ -13,7 +13,7 @@ from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass, field, fields, replace
 from functools import cache
-from itertools import islice, pairwise
+from itertools import chain, islice, pairwise
 from pathlib import Path
 from queue import Full, Queue
 from typing import Any
@@ -23,6 +23,8 @@ import numpy as np
 
 from .ball import BALL_DETECTORS, Distinct, find_path, near_play
 from .config import ComponentSpec, CourtConfig, DetectionConfig
+from .corrections import Steps as Fixes
+from .corrections import apply_fixes, load_fixes
 from .court import Calibration, CourtError, ground_position
 from .court_map import heatmap, write_map_video
 from .kpis import Kpis, measure
@@ -520,18 +522,64 @@ def analyze_match(
         step("Finding hits and bounces")
         part = _part(progress, JOINTS, 1)
         events = _events(ball, by_end, fps, c, cfg, saved.events, part)
-        shots, bounces = find_shots(events, by_end, paths, c, cfg.rallies, hands, change_ends)
-        kpis = measure(shots, bounces, paths, cfg.kpis)
-        out["kpis.json"] = video.with_suffix(".court.kpis.json")
-        out["kpis.json"].write_text(json.dumps(asdict(kpis), indent=2) + "\n")
-        for name, rows, kind in (("shots", shots, Shot), ("bounces", bounces, Bounce)):
-            out[f"{name}.csv"] = video.with_suffix(f".court.{name}.csv")
-            write_rows(rows, kind, out[f"{name}.csv"])
+        shots, bounces, kpis = _shots(
+            video, cfg, c, events, ball, by_end, paths, hands, change_ends or [], load_fixes(video)
+        )
+        out |= {k: video.with_suffix(f".court.{k}") for k in SHOT_FILES}
     if map_video:
         write_map_video(video, tracks, paths, out["mp4"], every, ball, court=c.court)
     else:
         del out["mp4"]
     return Match(paths, stats, ball, camera, list(out.values()), shots, bounces, kpis, moved)
+
+
+SHOT_FILES = ("kpis.json", "shots.csv", "bounces.csv")
+
+
+def _shots(
+    video: Path,
+    cfg: CourtConfig,
+    c: Calibration,
+    events: list[BallEvent],
+    ball: BallPath,
+    by_end: PlayerTracks,
+    paths: CourtPaths,
+    hands: tuple[str, str],
+    change_ends: list[float],
+    fixes: Fixes,
+) -> tuple[list[Shot], list[Bounce], Kpis]:
+    """Names and counts the shots, and writes them beside the video."""
+    events = apply_fixes(events, chain.from_iterable(fixes), ball, c.size, change_ends)
+    shots, bounces = find_shots(events, by_end, paths, c, cfg.rallies, hands, change_ends)
+    kpis = measure(shots, bounces, paths, cfg.kpis)
+    files = {k: video.with_suffix(f".court.{k}") for k in SHOT_FILES}
+    files["kpis.json"].write_text(json.dumps(asdict(kpis), indent=2) + "\n")
+    write_rows(shots, Shot, files["shots.csv"])
+    write_rows(bounces, Bounce, files["bounces.csv"])
+    return shots, bounces, kpis
+
+
+def correct_shots(
+    video: Path,
+    cfg: CourtConfig,
+    fixes: Fixes,
+    change_ends: list[float] | None = None,
+    hands: tuple[str, str] = ("right", "right"),
+) -> tuple[list[Shot], list[Bounce], Kpis]:
+    """Shots, bounces and numbers with these corrections, from what an analysis has saved."""
+    if not cfg.ball or not is_quick(video, cfg):
+        raise ValueError(
+            "Analyse this match again first. It was analysed by an earlier version of the program."
+        )
+    c, info = Calibration.load(video.with_suffix(".court.json")), video_info(video)
+    every = _every(video, cfg)
+    saved, fps = Steps.of(video, cfg, c, every), info.fps / every
+    t, b = saved.tracks.load(), saved.ball.load()
+    ball = BallPath(b["xy"], b["seen"], info.fps)
+    by_end = PlayerTracks(t["keypoints"], t["boxes"])
+    paths = to_paths(swap_ends(by_end, fps, change_ends or []), c, fps, cfg.positions)
+    events = _events(ball, by_end, fps, c, cfg, saved.events, None)
+    return _shots(video, cfg, c, events, ball, by_end, paths, hands, change_ends or [], fixes)
 
 
 def swap_ends(tracks: PlayerTracks, fps: float, times: list[float]) -> PlayerTracks:
@@ -569,6 +617,8 @@ def write_rows(rows: list[Any], kind: type, dst: Path) -> None:
                 v = getattr(r, n)
                 if n in ("player", "rally", "shot") and v is not None:
                     v += 1
+                if isinstance(v, bool):
+                    v = "yes" if v else "no"
                 cells.append("" if v is None else f"{v:.3f}" if isinstance(v, float) else v)
             w.writerow(cells)
 

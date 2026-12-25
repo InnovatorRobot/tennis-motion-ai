@@ -153,3 +153,7 @@ class BallEvent:
     seconds: float
     end: int  # hits: 0 for the player at the near end, 1 for the far end; bounces: -1
     xy: np.ndarray  # (2,) pixels, where the ball was
+    # What the user said, see corrections.py. None leaves it to the program.
+    stroke: str | None = None
+    call: str | None = None
+    corrected: bool = False
