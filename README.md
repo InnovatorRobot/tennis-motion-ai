@@ -1,7 +1,18 @@
 # Tennis Motion AI
 
-Analyze tennis swings from video. The system tracks the player, names the stroke, splits it into
-phases, and compares it with expert players.
+Analyze tennis matches and single swings from ordinary video, on your own computer.
+
+**A match, from one fixed camera:** where both players move, where the shots land, rallies and numbers.
+
+![The app finds the court, follows the ball and both players on a map, shows where shots landed, and lets you correct a shot](docs/images/match.gif)
+
+**A single swing:** the system tracks the player, names the stroke, splits it into phases, and compares it with expert
+players.
+
+![The app draws a skeleton on a forehand, then shows hand speed, four key moments and measurements](docs/images/swing.gif)
+
+The players and the court are drawn by computer, so that nobody's video is published here. Everything else is the real app
+analysing these drawn videos. Real video is harder, see [what to film](docs/filming.md).
 
 It's built for experiments: every stage can be swapped from a config file, and every run is saved so
 that you can compare it with the baseline.
