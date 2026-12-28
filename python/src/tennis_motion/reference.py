@@ -16,6 +16,8 @@ from .schema import Clip
 def icc(groups: list[np.ndarray]) -> float:
     """ICC(1): share of the variation that is between players rather than between repeats."""
     groups = [g for g in groups if len(g) > 1]
+    if len(groups) < 2:
+        return 0.0  # nobody repeated the stroke, so nothing shows that the metric is stable
     k = np.mean([len(g) for g in groups])
     grand = np.mean(np.concatenate(groups))
     between = sum(len(g) * (np.mean(g) - grand) ** 2 for g in groups) / (len(groups) - 1)
@@ -55,6 +57,16 @@ def build_reference(
                 repeat >= cfg.min_repeatability and abs(auc - 0.5) >= cfg.min_separation
             ),
         }
+    jobs = -1 if len(players) > 20 else 1
     forest = RandomForestClassifier(500, min_samples_leaf=3, random_state=0)
-    prob = cross_val_predict(forest, P, expert, cv=LeaveOneOut(), method="predict_proba")[:, 1]
+    prob = cross_val_predict(
+        forest, P, expert, cv=LeaveOneOut(), method="predict_proba", n_jobs=jobs
+    )[:, 1]
     return ref, float(roc_auc_score(expert, prob))
+
+
+def for_kind(reference: dict[str, Any], kind: str) -> dict[str, dict[str, Any]]:
+    """The part of a bundle's reference that fits a stroke. Older bundles only have forehands."""
+    if any("low" in v for v in reference.values()):
+        return reference if kind == "forehand" else {}
+    return reference.get(kind, {})

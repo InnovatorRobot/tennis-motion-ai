@@ -23,6 +23,11 @@ FOLDERS = {
     "flat_service": "serve",
 }
 FIRST_EXPERT = 32
+# Checked by eye, for every player. In these videos the racket is in the right hand as you see it,
+# in all others in the left hand. The videos are mirrored, so these players are left-handers.
+RIGHT_IN_VIDEO = {5, 7, 8, 19, 24, 46, 48, 52}
+# The serves of these two are filed under each other's number, as clothes and racket hand show.
+SWAPPED_SERVES = {18: 19, 19: 18}
 
 
 @DATASETS.register("thetis")
@@ -49,6 +54,8 @@ class Thetis(Dataset):
                 continue
             stem = Path(file).stem
             number = int(stem.split("_")[0][1:])
+            if FOLDERS[folder] == "serve":
+                number = SWAPPED_SERVES.get(number, number)
             out.append(
                 Clip(
                     id=f"{folder}__{stem}",
@@ -57,6 +64,8 @@ class Thetis(Dataset):
                     player=f"p{number}",
                     expert=number >= FIRST_EXPERT,
                     group=folder,
+                    hands={"backhand": 1, "backhand2hands": 2}.get(folder),
+                    hand="right" if number in RIGHT_IN_VIDEO else "left",
                 )
             )
         if not out:

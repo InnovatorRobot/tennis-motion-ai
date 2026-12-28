@@ -14,7 +14,7 @@ fwd_time:
   high: "Your forward swing is slow to build. Make it one continuous movement."
 
 follow_time:
-  low: "Your follow-through stops early. Keep swinging across the body."
+  low: "Your follow-through stops early. Keep swinging after you hit the ball."
   high: "Your follow-through is long. Get back to the ready position sooner."
 
 shoulder_turn:
@@ -38,7 +38,7 @@ low_to_high:
   high: "Your swing is very steep. Drive more through the ball."
 
 finish_height:
-  low: "You finish low. Let the hand come up towards the opposite shoulder."
+  low: "You finish low. Let the hand come up to shoulder height."
   high: "You finish very high. Check that you also swing forward through the ball."
 
 stance:
@@ -56,3 +56,49 @@ trunk_lean:
 head_move:
   low: "Your head stays very still, which is good."
   high: "Your head moves a lot in the forward swing. Keep it still until after contact."
+
+cross_reach:
+  low: "Your hand stays close to the body in the backswing. Reach further across to the other side."
+  high: "Your hand goes very far across in the backswing. A more compact one is easier to time."
+
+# Serve
+
+serve_speed:
+  low: "Your hand moves slower than in the expert serves. Try a looser arm that speeds up towards contact."
+  high: "Your hand moves faster than in most expert serves. Check that you stay in control."
+
+toss_time:
+  low: "Your toss is quick. Lift the arm calmly."
+  high: "Your toss takes long. Try one smooth lift."
+
+upward_time:
+  low: "You go from the trophy position to contact very quickly. Give yourself time to load the legs."
+  high: "You take long from the trophy position to contact. Try a slightly lower toss."
+
+toss_height:
+  low: "Your tossing arm stays low or drops early. Reach up and keep it there until you swing."
+  high: "Your tossing arm goes very high, which is usually good."
+
+shoulder_tilt:
+  low: "Your shoulders stay level in the trophy position. Lift the front shoulder and drop the back one."
+  high: "Your shoulders tilt more than the experts'. Check that you stay in balance."
+
+serve_knee_bend:
+  low: "You bend your knees more than the experts."
+  high: "Your legs stay straight. Bend your knees while the ball goes up."
+
+leg_drive:
+  low: "Your hips hardly rise into contact. Push up from your legs."
+  high: "You push up more than most of the experts."
+
+contact_height:
+  low: "You hit low. Reach up as far as you can."
+  high: "You hit higher than most of the experts, which is good."
+
+contact_elbow:
+  low: "Your arm is bent at contact. Stretch it towards the ball."
+  high: "Your arm is very straight at contact. Check that it isn't locked."
+
+contact_lean:
+  low: "You stay upright at contact. Lean a little away from the racket side to reach higher."
+  high: "You lean sideways a lot at contact. Check that you stay in balance."

@@ -1,0 +1,4 @@
+extends: ../baseline.yaml
+name: yolo11
+description: The first baseline, to compare with. Its licence is AGPL-3.0, see docs/licences.md.
+pose: {name: yolo_onnx, params: {weights: yolo11n-pose, confidence: 0.3, iou: 0.6}}

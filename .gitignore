@@ -8,6 +8,8 @@
 *.avi
 *.mp4
 *.mov
+*.court.*
+court-points*.json
 
 # Python
 .venv/
